@@ -10,7 +10,7 @@ export function createSettingsHtml(config: Config): string {
       label{display:flex;flex-direction:column;gap:6px;font-weight:600}input,select{box-sizing:border-box;width:100%;padding:8px;color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border)}
       textarea{box-sizing:border-box;width:100%;min-height:220px;padding:10px;color:var(--vscode-editor-foreground);background:var(--vscode-editor-background);border:1px solid var(--vscode-panel-border);font-family:var(--vscode-editor-font-family)}
       button{margin:14px 8px 0 0;padding:8px 14px;color:var(--vscode-button-foreground);background:var(--vscode-button-background);border:0;cursor:pointer}.error{color:var(--vscode-errorForeground);white-space:pre-wrap}
-      </style></head><body><h1>Permabot Settings</h1><p>Edit the connection and generation settings. The JSON preview updates as you change fields.</p>
+      </style></head><body><h1>Permabot Settings</h1><p>Edit the connection and generation settings. The JSON preview updates as you change fields. Reasoning effort is sent to the server as a request; servers that silently ignore the parameter cannot be detected.</p>
       <div class="grid">
       <label>Provider<select id="provider"><option value="openai-compatible">OpenAI-compatible</option></select></label>
       <label>Base URL<input id="baseUrl" type="url" placeholder="http://localhost:8000/v1"></label>
