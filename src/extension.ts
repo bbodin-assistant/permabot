@@ -503,7 +503,7 @@ class Permabot {
     for (const check of checks) {
       this.recordAudit("Self-check","Subprocess started",check.command+" "+check.args.join(" ")+" (cwd: "+cwd+")","running");
       const result = spawnSync(check.command, check.args, { cwd, encoding: "utf8", timeout: 3000, windowsHide: true });
-      this.recordAudit("Self-check","Subprocess finished",check.command+" "+check.args.join(" ")+" — "+String(result.stdout||result.stderr||result.error||"").trim().slice(0,160),!result.error&&result.status===0?"completed":"failed");
+      this.recordAudit("Self-check","Subprocess finished",check.command+" "+check.args.join(" ")+" — "+String(result.stdout||result.stderr||result.error||"").trim().slice(0,4000),!result.error&&result.status===0?"completed":"failed");
       const output = String(result.stdout || result.stderr || "").trim().split(/\r?\n/)[0].slice(0, 100);
       report.push("- " + check.name + ": " + (!result.error && result.status === 0 ? "available" + (output ? " (" + output + ")" : "") : "unavailable"));
     }
