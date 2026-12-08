@@ -94,6 +94,7 @@ class Permabot {
   private runs: TerminalRun[] = [];
   private conversation: any[] = [];
   private busy = false;
+  private textToolMode = false;
   private streamingMessage?: Message;
   private requestAbort?: AbortController;
   private activeProcess?: ChildProcessWithoutNullStreams;
@@ -326,6 +327,7 @@ class Permabot {
     if (!this.chat && !this.chatView) await this.openChat();
     if (!this.config || !this.root) throw new Error("Permabot configuration is not available.");
     this.busy = true;
+    this.textToolMode = false;
     this.streamingMessage = undefined;
     this.messages.push({ kind: "user", presentation: "normal", text: prompt });
     this.conversation.push({ role: "user", content: prompt });
