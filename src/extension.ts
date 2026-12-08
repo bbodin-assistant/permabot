@@ -48,6 +48,8 @@ export function activate(context: vscode.ExtensionContext): void {
     context.subscriptions.push(
       vscode.commands.registerCommand("permabot.testing.submitPrompt", (prompt: string) => runtime!.submitPrompt(prompt)),
       vscode.commands.registerCommand("permabot.testing.getSnapshot", () => runtime!.snapshot()),
+      vscode.commands.registerCommand("permabot.testing.newSession", () => runtime!.testingNewSession()),
+      vscode.commands.registerCommand("permabot.testing.switchSession", (id: string) => runtime!.testingSwitchSession(id)),
       vscode.commands.registerCommand("permabot.testing.acceptChange", (id: string) => runtime!.acceptChange(id)),
       vscode.commands.registerCommand("permabot.testing.rejectChange", (id: string) => runtime!.rejectChange(id)),
       vscode.commands.registerCommand("permabot.testing.runCommand", (id: string) => runtime!.runCommand(id)),
@@ -305,6 +307,9 @@ class Permabot {
     const document = await vscode.workspace.openTextDocument(file);
     await vscode.window.showTextDocument(document);
   }
+
+  testingNewSession(): void { this.createSession(); this.render(); }
+  testingSwitchSession(id: string): void { const selected=this.sessions.find(item=>item.id===id); if(selected){this.loadSession(selected);this.render();} }
 
   snapshot(): Snapshot {
     return {
