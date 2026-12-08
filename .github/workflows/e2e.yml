@@ -26,6 +26,12 @@ jobs:
         with:
           python-version: "3.x"
 
+      - name: Install extension dependencies
+        run: npm install --no-package-lock --no-audit --no-fund
+
+      - name: Compile extension
+        run: npm run compile
+
       - name: Install E2E dependencies
         working-directory: tests/e2e
         run: npm install --no-audit --no-fund
