@@ -133,6 +133,8 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     assert.equal(snapshot.audit.some(event => event.category === "Workspace" && event.action === "Directory listing"), false);
 
     await vscode.commands.executeCommand("permabot.testing.submitPrompt", 'Please execute "echo toto"');
+    snapshot = await vscode.commands.executeCommand("permabot.testing.getSnapshot");
+    console.log("PERMABOT_ECHO_DIAGNOSTIC", JSON.stringify({requestCount:mock.requestCount,requests:mock.requests.length,status:snapshot.statusText,pending:snapshot.pendingCommands,messages:snapshot.messages.slice(-8).map(message=>({kind:message.kind,text:message.text.slice(0,160)})),audit:snapshot.audit.slice(-8).map(event=>({action:event.action,details:event.details}))}));
     snapshot = await waitForSnapshot(state => state.pendingCommands?.some(command => command.command === "echo toto" && command.status === "pending"));
     assert.equal(snapshot.terminal.runs.length, 0, "A model claim must not execute a command.");
     assert.ok(snapshot.audit.some(event => event.action === "Command proposed" && /echo toto/.test(event.details)));
