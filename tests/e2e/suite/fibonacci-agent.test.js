@@ -103,8 +103,6 @@ suite("Permabot E2E: write and run Fibonacci", function () {
 
     assert.equal(mock.requests[0].model, "mock-coder");
     assert.equal(mock.requests[0].reasoning_effort, "high", "Reasoning effort must be sent only after model-show confirms support.");
-    const noReasoning = await vscode.commands.executeCommand("permabot.testing.inspectModel", "mock-no-reasoning");
-    assert.equal(noReasoning.supportsReasoning, false, "A model without advertised thinking capability must not be classified as reasoning-capable.");
     assert.equal(mock.requests[0].stream, true);
     assert.match(
       mock.requests[0].messages.map((message) => message.content || "").join("\n"),
@@ -128,6 +126,8 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     assert.equal(snapshot.audit.some(event => event.category === "Workspace" && event.action === "Directory listing"), false, "Identity questions must not inspect the workspace.");
     assert.ok(mock.requests.length >= 4, "Expected a model request for the identity question.");
     assert.equal(mock.requests[3].reasoning_effort, "high");
+    const noReasoning = await vscode.commands.executeCommand("permabot.testing.inspectModel", "mock-no-reasoning");
+    assert.equal(noReasoning.supportsReasoning, false, "A model without advertised thinking capability must not be classified as reasoning-capable.");
 
     await vscode.commands.executeCommand("permabot.testing.submitPrompt", "Who are you?");
     snapshot = await waitForSnapshot(state => state.messages?.filter(message => message.kind === "final" && /I am Permabot/.test(message.text)).length >= 2);
