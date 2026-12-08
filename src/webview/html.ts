@@ -18,12 +18,12 @@ export function createSettingsHtml(config: Config): string {
       <label>API key environment variable<input id="apiKeyEnv" placeholder="PERMABOT_API_KEY"></label>
       <label>Temperature<input id="temperature" type="number" min="0" max="2" step="0.1"></label>
       <label>Maximum tokens<input id="maxTokens" type="number" min="1" step="1"></label>
-      <label>Request timeout (ms)<input id="requestTimeoutMs" type="number" min="1000" step="1000"></label>
+      <label>Request timeout (ms)<input id="requestTimeoutMs" type="number" min="1000" step="1000"></label>\n      <label>Reasoning effort<select id="reasoningEffort"><option value="high">High (default)</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
       </div><h2>JSON preview</h2><textarea id="json" spellcheck="false" readonly aria-label="Configuration JSON"></textarea>
       <p class="hint">The preview is read-only. Use the fields above to edit the configuration.</p><div id="error" class="error"></div><button id="save">Save configuration</button><button id="cancel" type="button">Close</button>
-      <script nonce="${nonce}">const vscode=acquireVsCodeApi();const initial=${initial};const ids=["provider","baseUrl","model","apiKeyEnv","temperature","maxTokens","requestTimeoutMs"];
+      <script nonce="${nonce}">const vscode=acquireVsCodeApi();const initial=${initial};const ids=["provider","baseUrl","model","apiKeyEnv","temperature","maxTokens","requestTimeoutMs","reasoningEffort"];
       for(const id of ids)document.getElementById(id).value=initial[id]??"";
-      function value(){return {provider:document.getElementById("provider").value,baseUrl:document.getElementById("baseUrl").value.trim(),model:document.getElementById("model").value.trim(),apiKeyEnv:document.getElementById("apiKeyEnv").value.trim(),temperature:Number(document.getElementById("temperature").value),maxTokens:Number(document.getElementById("maxTokens").value),requestTimeoutMs:Number(document.getElementById("requestTimeoutMs").value)}}
+      function value(){return {provider:document.getElementById("provider").value,baseUrl:document.getElementById("baseUrl").value.trim(),model:document.getElementById("model").value.trim(),apiKeyEnv:document.getElementById("apiKeyEnv").value.trim(),temperature:Number(document.getElementById("temperature").value),maxTokens:Number(document.getElementById("maxTokens").value),requestTimeoutMs:Number(document.getElementById("requestTimeoutMs").value),reasoningEffort:document.getElementById("reasoningEffort").value}}
       function preview(){document.getElementById("json").value=JSON.stringify(value(),null,2)}ids.forEach(id=>document.getElementById(id).addEventListener("input",preview));preview();
       document.getElementById("save").onclick=()=>{document.getElementById("error").textContent="";vscode.postMessage({type:"save",config:value()})};
       document.getElementById("cancel").onclick=()=>vscode.postMessage({type:"close"});
