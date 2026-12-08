@@ -125,7 +125,7 @@ class Permabot {
     if (!this.activeSessionId) return;
     const session = this.sessions.find(item => item.id === this.activeSessionId);
     if (session) Object.assign(session, { updatedAt: new Date().toISOString(), messages: this.messages, conversation: this.conversation, changes: this.changes, commands: this.commands, runs: this.runs, audit: this.audit });
-    this.persistPromise = this.context.workspaceState.update("permabot.sessions.v1", { version: 1, activeSessionId: this.activeSessionId, sessions: this.sessions });
+    this.persistPromise = Promise.resolve(this.context.workspaceState.update("permabot.sessions.v1", { version: 1, activeSessionId: this.activeSessionId, sessions: this.sessions }));
   }
 
   private recordAudit(category: string, action: string, details: string, status = "completed"): void {
