@@ -255,8 +255,10 @@ class Permabot {
             typeof value.baseUrl !== "string" || !/^https?:\/\//i.test(value.baseUrl) ||
             typeof value.model !== "string" || !value.model.trim() ||
             typeof value.apiKeyEnv !== "string" ||
-            !Number.isFinite(value.temperature) || !Number.isInteger(value.maxTokens) ||
-            !Number.isInteger(value.requestTimeoutMs)) {
+            typeof value.temperature !== "number" || !Number.isFinite(value.temperature) ||
+            value.temperature < 0 || value.temperature > 2 ||
+            typeof value.maxTokens !== "number" || !Number.isInteger(value.maxTokens) || value.maxTokens < 1 ||
+            typeof value.requestTimeoutMs !== "number" || !Number.isInteger(value.requestTimeoutMs) || value.requestTimeoutMs < 1000) {
           throw new Error("Check the provider, HTTP(S) base URL, model, and numeric settings.");
         }
         fs.mkdirSync(path.dirname(file), { recursive: true });
