@@ -400,9 +400,9 @@ class Permabot {
     const proposal = this.commands.find((item) => item.id === id && item.status === "pending");
     if (!proposal) throw new Error("Pending command was not found.");
     const cwd = this.workspaceFiles().resolveWorkspacePath(proposal.cwd || ".", true);
-    proposal.status = "running";
+    proposal.status = "starting";
     this.recordAudit("Command","Command approved",JSON.stringify({command:proposal.command,cwd}),"approved");
-    const run: TerminalRun = { command: proposal.command, output: "", stdout: "", stderr: "", cwd, startedAt: new Date().toISOString(), exitCode: null, status: "running" };
+    const run: TerminalRun = { command: proposal.command, output: "", stdout: "", stderr: "", cwd, startedAt: new Date().toISOString(), exitCode: null, status: "starting" };
     this.runs.push(run);
     this.showTerminal();
     this.render();
@@ -863,6 +863,7 @@ class Permabot {
       try {
         const child = spawn(command, { cwd, shell: true, windowsHide: true });
         this.activeProcess = child;
+        child.once("spawn", () => { run.status = "running"; this.recordAudit("Command", "Process spawned", JSON.stringify({command,cwd,startedAt:run.startedAt}), "running"); this.render(); });
         this.recordAudit("Command","Process spawned",JSON.stringify({command,cwd}),"running");
         this.cancelRequested = false;
         child.stdout.on("data", (chunk: Buffer) => { const value=chunk.toString(); run.stdout=(run.stdout??"")+value; run.output += value; this.renderTerminal(); });
