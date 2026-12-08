@@ -76,6 +76,7 @@ class Permabot {
   private busy = false;
   private statusText = "Ready";
   private textToolMode = false;
+  private reasoningEffortSupported = true;
   private selfCheckComplete = false;
   private streamingMessage?: Message;
   private requestAbort?: AbortController;
@@ -634,7 +635,7 @@ class Permabot {
         for (const call of result.toolCalls) {
           this.recordAudit("Tool", "Tool call started", call.function.name + " " + call.function.arguments, "running");
           const outcome = await this.handleToolCall(call);
-          this.recordAudit("Tool", "Tool call finished", call.function.name + " — " + (outcome === "pending" ? "awaiting approval" : JSON.stringify(outcome).slice(0,800)), outcome === "pending" ? "pending approval" : "completed");
+          this.recordAudit("Tool", "Tool call finished", call.function.name + " — " + (outcome === "pending" ? "awaiting approval" : JSON.stringify(outcome).slice(0,800)), outcome === "pending" ? "pending approval" : (outcome && typeof outcome === "object" && "error" in outcome ? "failed" : "completed"));
           if (outcome === "pending") {
             hasPending = true;
             continue;
@@ -686,7 +687,7 @@ class Permabot {
     this.setStatus("Waiting for response from model server…");
     let response: Response;
     const requestStartedAt = new Date().toISOString();
-    this.recordAudit("Model", "Request started", JSON.stringify({endpoint:url,model:this.config.model,reasoningEffort:this.config.reasoningEffort??"high",toolMode:this.textToolMode?"text-protocol":"native"}), "running");
+    this.recordAudit("Model", "Request started", JSON.stringify({endpoint:url,model:this.config.model,reasoningEffort:this.reasoningEffortSupported?(this.config.reasoningEffort??"high"):"server-default (parameter unsupported)",toolMode:this.textToolMode?"text-protocol":"native"}), "running");
     try {
       response = await fetch(url, {
         method: "POST", headers, signal: controller.signal,
@@ -694,7 +695,7 @@ class Permabot {
           model: this.config.model, messages: [{ role: "system", content: buildSystemPrompt(this.textToolMode) }, ...this.conversation],
           ...(this.textToolMode ? {} : { tools: getToolDefinitions(), tool_choice: "auto" }), stream: true,
           temperature: this.config.temperature ?? 0.2, max_tokens: this.config.maxTokens ?? 8192,
-          reasoning_effort: this.config.reasoningEffort ?? "high"
+          ...(this.reasoningEffortSupported ? { reasoning_effort: this.config.reasoningEffort ?? "high" } : {})
         })
       });
     } catch (error) {
@@ -708,6 +709,12 @@ class Permabot {
       signal.removeEventListener("abort", abort);
       const errorBody = (await response.text()).slice(0, 2000);
       this.recordAudit("Model", "Request rejected", JSON.stringify({endpoint:url,httpStatus:response.status,elapsedMs:Date.now()-Date.parse(requestStartedAt),detail:errorBody.slice(0,500)}), "failed");
+      if (response.status === 400 && this.reasoningEffortSupported && /reasoning_effort|reasoning effort/i.test(errorBody) && /unsupported|unknown|unrecognized|not allowed|extra field/i.test(errorBody)) {
+        this.reasoningEffortSupported = false;
+        this.addMessage("status", "The model server rejected reasoning_effort. Retrying with the server default; the requested effort could not be enforced.", "muted");
+        this.recordAudit("Model", "Reasoning effort unsupported", errorBody.slice(0,500), "fallback");
+        return await this.chatCompletion(signal);
+      }
       if (response.status === 400 && !this.textToolMode && isToolCallingUnsupported(errorBody)) {
         this.textToolMode = true;
         this.addMessage("status", "This model rejects API tool definitions. Permabot is switching to its text-command protocol and retrying without tools.", "muted");
