@@ -799,7 +799,7 @@ class Permabot {
 
   private async onChatMessage(message: any): Promise<void> {
     try {
-      if (message.type === "submit") await this.submitPrompt(String(message.prompt ?? ""));
+      if (message.type === "ready") { this.render(); return; }\n      if (message.type === "submit") await this.submitPrompt(String(message.prompt ?? ""));
       else if (message.type === "settings") await this.openSettings();
       else if (message.type === "updates") await this.checkForUpdates(true);
       else if (message.type === "accept") await this.acceptChange(String(message.id));
