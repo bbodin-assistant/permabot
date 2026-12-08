@@ -627,6 +627,7 @@ class Permabot {
           return;
         }
         const explicitCommand = this.explicitCommandFromLatestPrompt();
+        if (explicitCommand) this.recordAudit("Command", "Explicit command request recognized", explicitCommand, "awaiting approval");
         if (explicitCommand) {
           if (this.streamingMessage) {
             this.messages = this.messages.filter((message) => message !== this.streamingMessage);
