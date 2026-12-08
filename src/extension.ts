@@ -370,6 +370,7 @@ class Permabot {
         fs.writeFileSync(target, proposal.content ?? "", { flag: proposal.operation === "create" ? "wx" : "w" });
       }
       proposal.status = "applied";
+      this.recordAudit("Workspace","File change applied",proposal.operation+" "+proposal.path);
       this.addMessage("status", `Applied ${proposal.operation} for ${proposal.path}.`, "muted");
     } catch (error) {
       proposal.status = "failed";
@@ -383,6 +384,7 @@ class Permabot {
     const proposal = this.changes.find((item) => item.id === id && item.status === "pending");
     if (!proposal) throw new Error("Pending file change was not found.");
     proposal.status = "rejected";
+    this.recordAudit("Approval","File change rejected",proposal.operation+" "+proposal.path,"rejected");
     this.render();
     this.appendToolResult(proposal.toolCallId, { success: false, rejected: true });
     if (!this.hasPendingActions()) await this.resumeAgent();
@@ -393,12 +395,14 @@ class Permabot {
     if (!proposal) throw new Error("Pending command was not found.");
     const cwd = this.workspaceFiles().resolveWorkspacePath(proposal.cwd || ".", true);
     proposal.status = "running";
+    this.recordAudit("Command","Command approved",JSON.stringify({command:proposal.command,cwd}),"approved");
     const run: TerminalRun = { command: proposal.command, output: "", exitCode: null, status: "running" };
     this.runs.push(run);
     this.showTerminal();
     this.render();
     this.setStatus("Running command: " + proposal.command);
     const result = await this.executeCommand(proposal.command, cwd, run);
+    this.recordAudit("Command","Process finished",JSON.stringify({command:proposal.command,cwd,exitCode:result.exitCode,output:run.output}),result.status);
     this.setStatus("Command " + result.status + ": " + proposal.command);
     proposal.status = result.status;
     if (proposal.toolCallId.startsWith("manual:")) {
@@ -414,6 +418,7 @@ class Permabot {
     const proposal = this.commands.find((item) => item.id === id && item.status === "pending");
     if (!proposal) throw new Error("Pending command was not found.");
     proposal.status = "rejected";
+    this.recordAudit("Command","Command proposal rejected",proposal.command,"rejected; not executed");
     this.setStatus("Command proposal rejected.");
     this.render();
     if (proposal.toolCallId.startsWith("manual:")) {
@@ -464,6 +469,7 @@ class Permabot {
     if (this.selfCheckComplete) return;
     this.selfCheckComplete = true;
     this.setStatus("Running startup self-check…");
+    this.recordAudit("Self-check","Started","Local environment and server capability checks");
     const report: string[] = [
       "Permabot self-check",
       "OS: " + os.type() + " " + os.release() + " (" + process.platform + "/" + process.arch + ")",
@@ -482,7 +488,9 @@ class Permabot {
       { name: "python3", command: "python3", args: ["--version"] }
     ];
     for (const check of checks) {
+      this.recordAudit("Self-check","Subprocess started",check.command+" "+check.args.join(" ")+" (cwd: "+cwd+")","running");
       const result = spawnSync(check.command, check.args, { cwd, encoding: "utf8", timeout: 3000, windowsHide: true });
+      this.recordAudit("Self-check","Subprocess finished",check.command+" "+check.args.join(" ")+" — "+String(result.stdout||result.stderr||result.error||"").trim().slice(0,160),!result.error&&result.status===0?"completed":"failed");
       const output = String(result.stdout || result.stderr || "").trim().split(/\r?\n/)[0].slice(0, 100);
       report.push("- " + check.name + ": " + (!result.error && result.status === 0 ? "available" + (output ? " (" + output + ")" : "") : "unavailable"));
     }
@@ -529,6 +537,7 @@ class Permabot {
         }
       } catch (error) { report.push("- Chat/feature probe failed: " + (error instanceof Error ? error.message : String(error))); }
     }
+    this.recordAudit("Self-check","Completed","Self-check report generated");
     const summary = report.join("\n");
     this.conversation.push({ role: "system", content: "Environment and server self-check results, verified by Permabot. Use these facts when planning work:\n" + summary });
     this.addMessage("status", summary, "muted");
@@ -757,9 +766,9 @@ class Permabot {
     catch { return { error: "Tool arguments were not valid JSON." }; }
     try {
       switch (call.function.name) {
-        case "list_files": return { files: this.workspaceFiles().listFiles(String(args.path ?? ".")) };
-        case "read_file": return { content: this.workspaceFiles().readFile(String(args.path ?? "")) };
-        case "search_files": return { matches: this.workspaceFiles().searchFiles(String(args.query ?? "")) };
+        case "list_files": { const p=String(args.path??"."); this.setStatus("Listing directory: "+p); const files=this.workspaceFiles().listFiles(p); this.recordAudit("Workspace","Directory listing",p+" — "+files.length+" files"); return { files }; }
+        case "read_file": { const p=String(args.path??""); this.setStatus("Reading file: "+p); const content=this.workspaceFiles().readFile(p); this.recordAudit("Workspace","File read",p+" — "+Buffer.byteLength(content,"utf8")+" bytes"); return { content }; }
+        case "search_files": { const q=String(args.query??""); this.setStatus("Searching workspace: "+q); const matches=this.workspaceFiles().searchFiles(q); this.recordAudit("Workspace","File search",JSON.stringify({query:q,matchCount:matches.length})); return { matches }; }
         case "propose_file_change": {
           const relative = String(args.path ?? "");
           const operation = args.operation;
@@ -779,6 +788,7 @@ class Permabot {
             toolCallId: call.id, toolName: call.function.name, toolArguments: call.function.arguments
           };
           this.changes.push(change);
+          this.recordAudit("Approval","File change proposed",operation+" "+relative,"pending approval");
           return "pending";
         }
         case "propose_command": {
@@ -792,6 +802,7 @@ class Permabot {
             status: "pending", toolCallId: call.id, toolName: call.function.name, toolArguments: call.function.arguments
           };
           this.commands.push(pending);
+          this.recordAudit("Command","Command proposed",JSON.stringify({command,cwd}),"pending approval");
           this.setStatus("Waiting for your approval to run: " + command);
           return "pending";
         }
@@ -817,6 +828,7 @@ class Permabot {
       try {
         const child = spawn(command, { cwd, shell: true, windowsHide: true });
         this.activeProcess = child;
+        this.recordAudit("Command","Process spawned",JSON.stringify({command,cwd}),"running");
         this.cancelRequested = false;
         child.stdout.on("data", (chunk: Buffer) => { run.output += chunk.toString(); this.renderTerminal(); });
         child.stderr.on("data", (chunk: Buffer) => { run.output += chunk.toString(); this.renderTerminal(); });
