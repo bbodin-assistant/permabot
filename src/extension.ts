@@ -50,6 +50,7 @@ export function activate(context: vscode.ExtensionContext): void {
       vscode.commands.registerCommand("permabot.testing.getSnapshot", () => runtime!.snapshot()),
       vscode.commands.registerCommand("permabot.testing.newSession", () => runtime!.testingNewSession()),
       vscode.commands.registerCommand("permabot.testing.switchSession", (id: string) => runtime!.testingSwitchSession(id)),
+      vscode.commands.registerCommand("permabot.testing.reloadSessions", () => runtime!.testingReloadSessions()),
       vscode.commands.registerCommand("permabot.testing.acceptChange", (id: string) => runtime!.acceptChange(id)),
       vscode.commands.registerCommand("permabot.testing.rejectChange", (id: string) => runtime!.rejectChange(id)),
       vscode.commands.registerCommand("permabot.testing.runCommand", (id: string) => runtime!.runCommand(id)),
@@ -311,6 +312,7 @@ class Permabot {
 
   testingNewSession(): void { this.createSession(); this.render(); }
   testingSwitchSession(id: string): void { const selected=this.sessions.find(item=>item.id===id); if(selected){this.persistSessions();this.loadSession(selected);this.render();} }
+  testingReloadSessions(): void { const saved=this.context.workspaceState.get<any>("permabot.sessions.v1"); if(saved&&Array.isArray(saved.sessions)){this.sessions=saved.sessions;const selected=this.sessions.find(item=>item.id===saved.activeSessionId)??this.sessions[0];if(selected)this.loadSession(selected);this.render();} }
 
   snapshot(): Snapshot {
     return {
