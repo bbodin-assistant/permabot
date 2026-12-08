@@ -44,3 +44,10 @@ The test verifies streamed reasoning/final output, approval-gated file creation,
 ## Current prototype
 
 The first prototype implements the core chat/agent path, OpenAI-compatible SSE streaming, workspace read tools, whole-file change proposals, stale-file checks, command approval, and a dedicated terminal webview. See [SPEC.md](SPEC.md) for the MVP contract.
+
+
+## Updates without the Marketplace
+
+Permabot checks the public GitHub Releases page for a newer stable version at startup. It asks before installing an update; it does not install or reload VS Code without confirmation. Use **Permabot: Check for Updates** to check manually, or set `permabot.updates.enabled` to `false` to disable automatic checks.
+
+To publish an update, increment the `version` in `package.json`, commit and push, then create and push a matching tag (for example, `v0.1.1`). The **Release Permabot VSIX** workflow packages the extension and attaches the `.vsix` file to a public GitHub Release. No Marketplace account or token is used.
