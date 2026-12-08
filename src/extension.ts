@@ -514,17 +514,20 @@ class Permabot {
       if (apiKey) headers.Authorization = "Bearer " + apiKey;
       report.push("Model server:");
       try {
+        this.recordAudit("Model server","Model listing request",modelsUrl,"running");
         const response = await fetch(modelsUrl, { headers, signal: AbortSignal.timeout(8000) });
-        if (!response.ok) report.push("- Model listing: HTTP " + response.status);
+        if (!response.ok) { report.push("- Model listing: HTTP " + response.status); this.recordAudit("Model server","Model listing response","HTTP "+response.status,"failed"); }
         else {
           const payload = await response.json() as { data?: Array<{ id?: string }> };
           const models = Array.isArray(payload.data) ? payload.data.map(item => item.id).filter((id): id is string => !!id) : [];
           report.push("- Model listing: available (" + models.length + " model(s))");
+          this.recordAudit("Model server","Model listing response",JSON.stringify({url:modelsUrl,count:models.length,models}),"completed");
           report.push("- Models: " + (models.length ? models.join(", ") : "server returned no model list"));
           report.push("- Configured model " + config.model + ": " + (models.length ? (models.includes(config.model) ? "listed" : "not listed") : "not verifiable"));
         }
       } catch (error) { report.push("- Model listing failed: " + (error instanceof Error ? error.message : String(error))); }
       try {
+        this.recordAudit("Model server","Capability probe request",chatUrl,"running");
         const response = await fetch(chatUrl, {
           method: "POST", headers, signal: AbortSignal.timeout(12000),
           body: JSON.stringify({ model: config.model, messages: [{ role: "user", content: "Reply OK. Do not call tools." }],
@@ -533,12 +536,14 @@ class Permabot {
         });
         if (!response.ok) {
           const detail = (await response.text()).slice(0, 500);
+          this.recordAudit("Model server","Capability probe response",JSON.stringify({url:chatUrl,status:response.status,detail:detail.slice(0,300)}),"failed");
           if (response.status === 400 && isToolCallingUnsupported(detail)) {
             this.textToolMode = true;
             report.push("- API tool calling: unsupported; enabled local text-command fallback");
           } else report.push("- Chat/feature probe: HTTP " + response.status + " (" + detail + ")");
         } else {
           const contentType = response.headers.get("content-type") ?? "";
+          this.recordAudit("Model server","Capability probe response",JSON.stringify({url:chatUrl,status:response.status,contentType}),"completed");
           report.push("- Chat completions: available");
           report.push("- Streaming: " + (contentType.includes("text/event-stream") ? "SSE available" : (contentType || "unknown response type")));
           report.push("- API tool calling: request accepted");
@@ -711,6 +716,7 @@ class Permabot {
     } catch (error) {
       clearTimeout(timeout);
       signal.removeEventListener("abort", abort);
+      this.recordAudit("Model", "Request connection failed", String(error), controller.signal.aborted ? "cancelled" : "failed");
       if (controller.signal.aborted) throw new DOMException("Request aborted", "AbortError");
       throw new Error(`Could not connect to the configured model server: ${String(error)}`);
     }
@@ -778,6 +784,7 @@ class Permabot {
         }
       }
     } catch (error) {
+      this.recordAudit("Model", "Response stream interrupted", String(error), signal.aborted || controller.signal.aborted ? "cancelled" : "failed");
       if (signal.aborted || controller.signal.aborted) throw new DOMException("Request aborted", "AbortError");
       throw error;
     } finally {
@@ -806,7 +813,7 @@ class Permabot {
       switch (call.function.name) {
         case "list_files": { const p=String(args.path??"."); this.setStatus("Listing directory: "+p); const files=this.workspaceFiles().listFiles(p); this.recordAudit("Workspace","Directory listing",JSON.stringify({path:p,count:files.length,entries:files.slice(0,100),truncated:files.length>100})); return { files }; }
         case "read_file": { const p=String(args.path??""); this.setStatus("Reading file: "+p); const content=this.workspaceFiles().readFile(p); this.recordAudit("Workspace","File read",p+" — "+Buffer.byteLength(content,"utf8")+" bytes"); return { content }; }
-        case "search_files": { const q=String(args.query??""); this.setStatus("Searching workspace: "+q); const matches=this.workspaceFiles().searchFiles(q); this.recordAudit("Workspace","File search",JSON.stringify({query:q,matchCount:matches.length})); return { matches }; }
+        case "search_files": { const q=String(args.query??""); this.setStatus("Searching workspace: "+q); const matches=this.workspaceFiles().searchFiles(q); this.recordAudit("Workspace","File search",JSON.stringify({query:q,matchCount:matches.length,matches:matches.slice(0,100),truncated:matches.length>100})); return { matches }; }
         case "propose_file_change": {
           const relative = String(args.path ?? "");
           const operation = args.operation;
@@ -816,6 +823,7 @@ class Permabot {
           if (operation === "create" && exists) throw new Error("Cannot propose create: file already exists.");
           if (operation !== "create" && !exists) throw new Error("Cannot update or delete a file that does not exist.");
           const original = exists ? fs.readFileSync(target, "utf8") : null;
+          if(exists)this.recordAudit("Workspace","File read for change proposal",relative+" — "+Buffer.byteLength(original??"","utf8")+" bytes");
           if (exists && Buffer.byteLength(original!, "utf8") > MAX_FILE_BYTES) throw new Error("File is too large to edit.");
           if (typeof args.content !== "string" && operation !== "delete") throw new Error("File content must be a string.");
           const proposed = operation === "delete" ? null : String(args.content);
