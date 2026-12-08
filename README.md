@@ -23,11 +23,12 @@ Use the **…** action in the Permabot view title to open the actions menu, then
   "model": "your-model-id",
   "temperature": 0.2,
   "maxTokens": 8192,
-  "requestTimeoutMs": 120000
+  "requestTimeoutMs": 120000,
+  "reasoningEffort": "high"
 }
 ```
 
-Set the API key in the environment variable named by `apiKeyEnv`; the key is not stored in the configuration file.
+Set the API key in the environment variable named by `apiKeyEnv`; the key is not stored in the configuration file. Reasoning effort defaults to `high`; choose `medium` or `low` in Permabot Settings if needed. The configured effort is sent as `reasoning_effort` when supported by the model server. If rejected, Permabot retries using the server default and reports that it could not enforce the requested level.
 
 ## End-to-end test
 
@@ -43,7 +44,7 @@ The test verifies streamed reasoning/final output, approval-gated file creation,
 
 ## Current prototype
 
-At the beginning of the first conversation, Permabot runs a self-check. It reports the OS, workspace path, availability of common local commands (`ls`, `rg`, `git`, `node`, `npm`, `python`, `python3`), the models returned by the server, and whether its chat/streaming and API tool-calling probe succeeds. If the server rejects API tools, Permabot switches to its local text-command protocol.\n\nThe first prototype implements the core chat/agent path, OpenAI-compatible SSE streaming, workspace read tools, whole-file change proposals, stale-file checks, command approval, and a dedicated terminal webview. See [SPEC.md](SPEC.md) for the MVP contract.
+At the beginning of the first conversation, Permabot runs a self-check. It reports the OS, workspace path, availability of common local commands (`ls`, `rg`, `git`, `node`, `npm`, `python`, `python3`), the models returned by the server, and whether its chat/streaming and API tool-calling probe succeeds. If the server rejects API tools, Permabot switches to its local text-command protocol.\n\nChat sessions are persisted per VS Code workspace, can be created, renamed, switched, and deleted, and display local timestamps for each message. The activity transcript records workspace reads/listings/searches, tool calls, model requests, self-check subprocesses, file approvals, and command lifecycle events. Shell output is separated into stdout and stderr. A command is only reported as completed when the spawned process exits with code 0; a model claim is not execution evidence. Ordinary conversational prompts are prevented from invoking workspace tools. See [SPEC.md](SPEC.md) for the MVP contract.
 
 
 ## Updates without the Marketplace

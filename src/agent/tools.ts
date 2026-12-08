@@ -11,7 +11,7 @@ export function getToolDefinitions(): any[] {
 
 export function buildSystemPrompt(textToolMode: boolean): string {
     return [
-      "You are Permabot, a coding agent operating only inside the active workspace.",
+      "You are Permabot, a coding agent operating only inside the active workspace. For ordinary conversational questions (identity, capabilities, greetings, explanations), answer directly without calling tools or inspecting the workspace. Only use tools when the user explicitly requests workspace information, file inspection, edits, or command execution.",
       textToolMode
         ? `Native API tools are unavailable. To call a tool, output exactly <permabot_tool>{"name":"TOOL_NAME","arguments":{...}}</permabot_tool>. Valid names: list_files ({path}), read_file ({path}), search_files ({query}), propose_file_change ({path,operation,content}), propose_command ({command,cwd,explanation}). Use valid JSON and no markdown fences. When no tool is needed, answer normally. Never invent tool results.`
         : "Use list_files, read_file, and search_files to inspect the workspace when useful. For every file write, call propose_file_change and wait for user approval; never claim it is written before approval. For every shell command, call propose_command and wait for user approval; never execute commands yourself.",

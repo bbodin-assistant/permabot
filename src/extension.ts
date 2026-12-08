@@ -48,6 +48,9 @@ export function activate(context: vscode.ExtensionContext): void {
     context.subscriptions.push(
       vscode.commands.registerCommand("permabot.testing.submitPrompt", (prompt: string) => runtime!.submitPrompt(prompt)),
       vscode.commands.registerCommand("permabot.testing.getSnapshot", () => runtime!.snapshot()),
+      vscode.commands.registerCommand("permabot.testing.newSession", () => runtime!.testingNewSession()),
+      vscode.commands.registerCommand("permabot.testing.switchSession", (id: string) => runtime!.testingSwitchSession(id)),
+      vscode.commands.registerCommand("permabot.testing.reloadSessions", () => runtime!.testingReloadSessions()),
       vscode.commands.registerCommand("permabot.testing.acceptChange", (id: string) => runtime!.acceptChange(id)),
       vscode.commands.registerCommand("permabot.testing.rejectChange", (id: string) => runtime!.rejectChange(id)),
       vscode.commands.registerCommand("permabot.testing.runCommand", (id: string) => runtime!.runCommand(id)),
@@ -76,14 +79,61 @@ class Permabot {
   private busy = false;
   private statusText = "Ready";
   private textToolMode = false;
+  private reasoningEffortSupported = true;
   private selfCheckComplete = false;
   private streamingMessage?: Message;
   private requestAbort?: AbortController;
   private activeProcess?: ChildProcessWithoutNullStreams;
   private cancelRequested = false;
   private readonly output = vscode.window.createOutputChannel("Permabot");
+  private sessions: any[] = [];
+  private activeSessionId = "";
+  private audit: any[] = [];
+  private persistPromise: Promise<void> = Promise.resolve();
 
-  constructor(private readonly context: vscode.ExtensionContext) {}
+  constructor(private readonly context: vscode.ExtensionContext) {
+    const saved = context.workspaceState.get<any>("permabot.sessions.v1");
+    if (saved && Array.isArray(saved.sessions) && saved.sessions.length) {
+      this.sessions = saved.sessions;
+      const active = this.sessions.find(item => item.id === saved.activeSessionId) ?? this.sessions[0];
+      this.loadSession(active);
+    } else this.createSession();
+  }
+
+  private createSession(title = "New chat"): void {
+    if (this.activeSessionId) this.persistSessions();
+    const now = new Date().toISOString();
+    const session = { id: crypto.randomUUID(), title, createdAt: now, updatedAt: now, messages: [], conversation: [], changes: [], commands: [], runs: [], audit: [] };
+    this.sessions.push(session);
+    this.loadSession(session);
+    this.persistSessions();
+  }
+
+  private loadSession(session: any): void {
+    this.activeSessionId = session.id;
+    this.messages = session.messages ?? [];
+    this.conversation = session.conversation ?? [];
+    this.changes = session.changes ?? [];
+    this.commands = session.commands ?? [];
+    this.runs = session.runs ?? [];
+    this.audit = session.audit ?? [];
+    this.streamingMessage = undefined;
+    this.statusText = "Ready";
+  }
+
+  private persistSessions(): void {
+    if (!this.activeSessionId) return;
+    const session = this.sessions.find(item => item.id === this.activeSessionId);
+    if (session) Object.assign(session, { updatedAt: new Date().toISOString(), messages: this.messages, conversation: this.conversation, changes: this.changes, commands: this.commands, runs: this.runs, audit: this.audit });
+    this.persistPromise = Promise.resolve(this.context.workspaceState.update("permabot.sessions.v1", { version: 1, activeSessionId: this.activeSessionId, sessions: this.sessions }));
+  }
+
+  private recordAudit(category: string, action: string, details: string, status = "completed"): void {
+    const timestamp = new Date().toISOString();
+    this.audit.push({ id: crypto.randomUUID(), timestamp, category, action, details, status });
+    this.addMessage("status", "[" + new Date(timestamp).toLocaleString() + "] " + category + ": " + action + " — " + details + " (" + status + ")", "muted");
+    this.persistSessions();
+  }
 
   async checkForUpdates(manual: boolean): Promise<void> {
     const enabled = vscode.workspace.getConfiguration("permabot.updates").get<boolean>("enabled", true);
@@ -232,7 +282,8 @@ class Permabot {
             typeof value.temperature !== "number" || !Number.isFinite(value.temperature) ||
             value.temperature < 0 || value.temperature > 2 ||
             typeof value.maxTokens !== "number" || !Number.isInteger(value.maxTokens) || value.maxTokens < 1 ||
-            typeof value.requestTimeoutMs !== "number" || !Number.isInteger(value.requestTimeoutMs) || value.requestTimeoutMs < 1000) {
+            typeof value.requestTimeoutMs !== "number" || !Number.isInteger(value.requestTimeoutMs) || value.requestTimeoutMs < 1000 ||
+            !["low", "medium", "high"].includes(value.reasoningEffort ?? "high")) {
           throw new Error("Check the provider, HTTP(S) base URL, model, and numeric settings.");
         }
         fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -260,9 +311,14 @@ class Permabot {
     await vscode.window.showTextDocument(document);
   }
 
+  testingNewSession(): void { this.createSession(); this.render(); }
+  testingSwitchSession(id: string): void { const selected=this.sessions.find(item=>item.id===id); if(selected){this.persistSessions();this.loadSession(selected);this.render();} }
+  async testingReloadSessions(): Promise<void> { await this.persistPromise; const saved=this.context.workspaceState.get<any>("permabot.sessions.v1"); if(saved&&Array.isArray(saved.sessions)){this.sessions=saved.sessions;const selected=this.sessions.find(item=>item.id===saved.activeSessionId)??this.sessions[0];if(selected)this.loadSession(selected);this.render();} }
+
   snapshot(): Snapshot {
     return {
       messages: this.messages.map((item) => ({ ...item })),
+      sessions: this.sessions.map(({id,title,createdAt,updatedAt})=>({id,title,createdAt,updatedAt})), activeSessionId: this.activeSessionId, audit: this.audit.map(item=>({...item})),
       statusText: this.statusText,
       pendingChanges: this.changes.map(({ id, path: file, operation, diff, status }) => ({ id, path: file, operation, diff, status })),
       pendingCommands: this.commands.map(({ id, command, status }) => ({ id, command, status })),
@@ -280,9 +336,11 @@ class Permabot {
     this.busy = true;
     this.setStatus("Sending prompt to model server…");
     this.streamingMessage = undefined;
-    this.messages.push({ kind: "user", presentation: "normal", text: prompt });
+    this.messages.push({ id: crypto.randomUUID(), timestamp: new Date().toISOString(), kind: "user", presentation: "normal", text: prompt });
+    const activeSession=this.sessions.find(item=>item.id===this.activeSessionId);
+    if(activeSession&&activeSession.title==="New chat")activeSession.title=prompt.trim().slice(0,48);
     this.conversation.push({ role: "user", content: prompt });
-    this.messages.push({ kind: "status", presentation: "muted", text: "Thinking…" });
+    this.messages.push({ id: crypto.randomUUID(), timestamp: new Date().toISOString(), kind: "status", presentation: "muted", text: "Thinking…" });
     this.render();
     this.requestAbort = new AbortController();
     try {
@@ -311,6 +369,7 @@ class Permabot {
     if (proposal.operation === "create") {
       if (exists) throw new Error("Cannot create file: it already exists. Ask the agent to regenerate the proposal.");
     } else {
+      this.recordAudit("Workspace", "File read for stale-change check", proposal.path + (exists ? " — reading current file hash" : " — file missing"));
       if (!exists || proposal.originalHash !== hashContent(fs.readFileSync(target, "utf8"))) {
         proposal.status = "failed";
         this.render();
@@ -324,6 +383,7 @@ class Permabot {
         fs.writeFileSync(target, proposal.content ?? "", { flag: proposal.operation === "create" ? "wx" : "w" });
       }
       proposal.status = "applied";
+      this.recordAudit("Workspace","File change applied",proposal.operation+" "+proposal.path);
       this.addMessage("status", `Applied ${proposal.operation} for ${proposal.path}.`, "muted");
     } catch (error) {
       proposal.status = "failed";
@@ -337,6 +397,7 @@ class Permabot {
     const proposal = this.changes.find((item) => item.id === id && item.status === "pending");
     if (!proposal) throw new Error("Pending file change was not found.");
     proposal.status = "rejected";
+    this.recordAudit("Approval","File change rejected",proposal.operation+" "+proposal.path,"rejected");
     this.render();
     this.appendToolResult(proposal.toolCallId, { success: false, rejected: true });
     if (!this.hasPendingActions()) await this.resumeAgent();
@@ -346,13 +407,15 @@ class Permabot {
     const proposal = this.commands.find((item) => item.id === id && item.status === "pending");
     if (!proposal) throw new Error("Pending command was not found.");
     const cwd = this.workspaceFiles().resolveWorkspacePath(proposal.cwd || ".", true);
-    proposal.status = "running";
-    const run: TerminalRun = { command: proposal.command, output: "", exitCode: null, status: "running" };
+    proposal.status = "starting";
+    this.recordAudit("Command","Command approved",JSON.stringify({command:proposal.command,cwd}),"approved");
+    const run: TerminalRun = { command: proposal.command, output: "", stdout: "", stderr: "", cwd, exitCode: null, status: "starting" };
     this.runs.push(run);
     this.showTerminal();
     this.render();
-    this.setStatus("Running command: " + proposal.command);
+    this.setStatus("Starting command: " + proposal.command);
     const result = await this.executeCommand(proposal.command, cwd, run);
+    this.recordAudit("Command","Process finished",JSON.stringify({command:proposal.command,cwd,exitCode:result.exitCode,stdout:run.stdout,stderr:run.stderr,startedAt:run.startedAt,completedAt:run.completedAt}),result.status);
     this.setStatus("Command " + result.status + ": " + proposal.command);
     proposal.status = result.status;
     if (proposal.toolCallId.startsWith("manual:")) {
@@ -368,6 +431,7 @@ class Permabot {
     const proposal = this.commands.find((item) => item.id === id && item.status === "pending");
     if (!proposal) throw new Error("Pending command was not found.");
     proposal.status = "rejected";
+    this.recordAudit("Command","Command proposal rejected",proposal.command,"rejected; not executed");
     this.setStatus("Command proposal rejected.");
     this.render();
     if (proposal.toolCallId.startsWith("manual:")) {
@@ -418,6 +482,7 @@ class Permabot {
     if (this.selfCheckComplete) return;
     this.selfCheckComplete = true;
     this.setStatus("Running startup self-check…");
+    this.recordAudit("Self-check","Started","Local environment and server capability checks");
     const report: string[] = [
       "Permabot self-check",
       "OS: " + os.type() + " " + os.release() + " (" + process.platform + "/" + process.arch + ")",
@@ -436,7 +501,9 @@ class Permabot {
       { name: "python3", command: "python3", args: ["--version"] }
     ];
     for (const check of checks) {
+      this.recordAudit("Self-check","Subprocess started",check.command+" "+check.args.join(" ")+" (cwd: "+cwd+")","running");
       const result = spawnSync(check.command, check.args, { cwd, encoding: "utf8", timeout: 3000, windowsHide: true });
+      this.recordAudit("Self-check","Subprocess finished",check.command+" "+check.args.join(" ")+" — "+String(result.stdout||result.stderr||result.error||"").trim().slice(0,4000),!result.error&&result.status===0?"completed":"failed");
       const output = String(result.stdout || result.stderr || "").trim().split(/\r?\n/)[0].slice(0, 100);
       report.push("- " + check.name + ": " + (!result.error && result.status === 0 ? "available" + (output ? " (" + output + ")" : "") : "unavailable"));
     }
@@ -451,17 +518,20 @@ class Permabot {
       if (apiKey) headers.Authorization = "Bearer " + apiKey;
       report.push("Model server:");
       try {
+        this.recordAudit("Model server","Model listing request",modelsUrl,"running");
         const response = await fetch(modelsUrl, { headers, signal: AbortSignal.timeout(8000) });
-        if (!response.ok) report.push("- Model listing: HTTP " + response.status);
+        if (!response.ok) { report.push("- Model listing: HTTP " + response.status); this.recordAudit("Model server","Model listing response","HTTP "+response.status,"failed"); }
         else {
           const payload = await response.json() as { data?: Array<{ id?: string }> };
           const models = Array.isArray(payload.data) ? payload.data.map(item => item.id).filter((id): id is string => !!id) : [];
           report.push("- Model listing: available (" + models.length + " model(s))");
+          this.recordAudit("Model server","Model listing response",JSON.stringify({url:modelsUrl,count:models.length,models}),"completed");
           report.push("- Models: " + (models.length ? models.join(", ") : "server returned no model list"));
           report.push("- Configured model " + config.model + ": " + (models.length ? (models.includes(config.model) ? "listed" : "not listed") : "not verifiable"));
         }
       } catch (error) { report.push("- Model listing failed: " + (error instanceof Error ? error.message : String(error))); }
       try {
+        this.recordAudit("Model server","Capability probe request",chatUrl,"running");
         const response = await fetch(chatUrl, {
           method: "POST", headers, signal: AbortSignal.timeout(12000),
           body: JSON.stringify({ model: config.model, messages: [{ role: "user", content: "Reply OK. Do not call tools." }],
@@ -470,12 +540,14 @@ class Permabot {
         });
         if (!response.ok) {
           const detail = (await response.text()).slice(0, 500);
+          this.recordAudit("Model server","Capability probe response",JSON.stringify({url:chatUrl,status:response.status,detail:detail.slice(0,300)}),"failed");
           if (response.status === 400 && isToolCallingUnsupported(detail)) {
             this.textToolMode = true;
             report.push("- API tool calling: unsupported; enabled local text-command fallback");
           } else report.push("- Chat/feature probe: HTTP " + response.status + " (" + detail + ")");
         } else {
           const contentType = response.headers.get("content-type") ?? "";
+          this.recordAudit("Model server","Capability probe response",JSON.stringify({url:chatUrl,status:response.status,contentType}),"completed");
           report.push("- Chat completions: available");
           report.push("- Streaming: " + (contentType.includes("text/event-stream") ? "SSE available" : (contentType || "unknown response type")));
           report.push("- API tool calling: request accepted");
@@ -483,6 +555,7 @@ class Permabot {
         }
       } catch (error) { report.push("- Chat/feature probe failed: " + (error instanceof Error ? error.message : String(error))); }
     }
+    this.recordAudit("Self-check","Completed","Self-check report generated");
     const summary = report.join("\n");
     this.conversation.push({ role: "system", content: "Environment and server self-check results, verified by Permabot. Use these facts when planning work:\n" + summary });
     this.addMessage("status", summary, "muted");
@@ -501,7 +574,8 @@ class Permabot {
       model: settings.get<string>("model", "your-model-id"),
       temperature: settings.get<number>("temperature", 0.2),
       maxTokens: settings.get<number>("maxTokens", 8192),
-      requestTimeoutMs: settings.get<number>("requestTimeoutMs", 120000)
+      requestTimeoutMs: settings.get<number>("requestTimeoutMs", 120000),
+      reasoningEffort: settings.get<"low" | "medium" | "high">("reasoningEffort", "high")
     });
   }
 
@@ -528,7 +602,9 @@ class Permabot {
   }
 
   private explicitCommandFromLatestPrompt(): string | undefined {
-    const latest = [...this.messages].reverse().find((message) => message.kind === "user")?.text ?? "";
+    const latestMessage = [...this.messages].reverse().find((message) => message.kind === "user");
+    if (latestMessage?.commandHandled) return undefined;
+    const latest = latestMessage?.text ?? "";
     if (!/\b(?:run|execute)\b/i.test(latest)) return undefined;
     const match = latest.match(/\b(?:run|execute)\s+(?:the\s+)?(?:command\s+)?[\"'\x60]([^\"'\x60]+)[\"'\x60]/i);
     return match?.[1]?.trim() || undefined;
@@ -538,20 +614,51 @@ class Permabot {
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       const result = await this.chatCompletion(signal);
       if (!result.toolCalls.length) {
+        const latestPromptForText = [...this.messages].reverse().find(message => message.kind === "user")?.text ?? "";
+        const suspiciousToolText = /permabot_tool|\b(?:list_files|read_file|search_files|propose_command|propose_file_change)\b/i.test(result.content);
+        const promptNeedsNoTools = !/\b(file|folder|directory|workspace|code|project|repository|repo|read|open|list|search|find|inspect|show|edit|change|create|delete|write|run|execute|command|test|build|install|git|terminal)\b/i.test(latestPromptForText);
+        if (suspiciousToolText && promptNeedsNoTools) {
+          this.recordAudit("Policy", "Tool-like assistant text suppressed", result.content.slice(0,300), "blocked");
+          if (this.streamingMessage) { this.messages = this.messages.filter(message => message !== this.streamingMessage); this.streamingMessage = undefined; }
+          const direct = /\bwho are you\b|\bwhat are you\b/i.test(latestPromptForText)
+            ? "I am Permabot, a VS Code coding assistant. I can answer questions and, when asked, inspect workspace files, propose file changes, and run approved shell commands."
+            : "I can answer that directly. I will only inspect the workspace when you ask me to.";
+          this.conversation.push({ role: "assistant", content: direct });
+          this.addMessage("final", direct, "normal");
+          this.setStatus("Completed. No workspace tools were run.");
+          return;
+        }
         const explicitCommand = this.explicitCommandFromLatestPrompt();
+        if (explicitCommand) this.recordAudit("Command", "Explicit command request recognized", explicitCommand, "awaiting approval");
         if (explicitCommand) {
           if (this.streamingMessage) {
             this.messages = this.messages.filter((message) => message !== this.streamingMessage);
             this.streamingMessage = undefined;
           }
+          const latestUserMessage = [...this.messages].reverse().find(message => message.kind === "user");
+          if (latestUserMessage) latestUserMessage.commandHandled = true;
           const id = crypto.randomUUID();
           this.commands.push({ id, command: explicitCommand, cwd: ".", explanation: "Prepared from your explicit request. Review the command before running it.", status: "pending", toolCallId: "manual:" + id, toolName: "propose_command", toolArguments: JSON.stringify({ command: explicitCommand, cwd: "." }) });
+          this.recordAudit("Command", "Command proposed", JSON.stringify({command:explicitCommand,cwd:"."}), "pending approval");
           this.setStatus("Waiting for your approval to run: " + explicitCommand);
           this.render();
           return;
         }
       }
       if (result.toolCalls.length) {
+        const latestPrompt = [...this.messages].reverse().find(message => message.kind === "user")?.text ?? "";
+        const requiresWorkspaceAction = /\b(file|folder|directory|workspace|code|project|repository|repo|read|open|list|search|find|inspect|show|edit|change|create|delete|write|run|execute|command|test|build|install|git|terminal)\b/i.test(latestPrompt);
+        if (!requiresWorkspaceAction) {
+          this.recordAudit("Policy", "Irrelevant tool calls blocked", result.toolCalls.map(call => call.function.name).join(", "), "blocked");
+          if (this.streamingMessage) { this.messages = this.messages.filter(message => message !== this.streamingMessage); this.streamingMessage = undefined; }
+          const direct = /\bwho are you\b|\bwhat are you\b/i.test(latestPrompt)
+            ? "I am Permabot, a VS Code coding assistant. I can answer questions and, when asked, inspect workspace files, propose file changes, and run approved shell commands."
+            : (result.content || "I can answer that directly. I will only inspect the workspace when you ask me to.");
+          this.conversation.push({ role: "assistant", content: direct });
+          this.addMessage("final", direct, "normal");
+          this.setStatus("Completed. No workspace tools were run.");
+          return;
+        }
         this.setStatus("Processing " + result.toolCalls.length + " requested tool call(s)…");
         if (this.textToolMode) {
           const markers = result.toolCalls.map((call) => "<permabot_tool>" + JSON.stringify({
@@ -563,7 +670,9 @@ class Permabot {
         }
         let hasPending = false;
         for (const call of result.toolCalls) {
+          this.recordAudit("Tool", "Tool call started", call.function.name + " " + call.function.arguments, "running");
           const outcome = await this.handleToolCall(call);
+          this.recordAudit("Tool", "Tool call finished", call.function.name + " — " + (outcome === "pending" ? "awaiting approval" : (outcome && typeof outcome === "object" && "error" in outcome ? String(outcome.error) : "completed")), outcome === "pending" ? "pending approval" : (outcome && typeof outcome === "object" && "error" in outcome ? "failed" : "completed"));
           if (outcome === "pending") {
             hasPending = true;
             continue;
@@ -578,6 +687,7 @@ class Permabot {
         this.conversation.push({ role: "assistant", content: result.content });
         if (this.streamingMessage) {
           this.streamingMessage.text = result.content;
+          this.streamingMessage.completedAt = new Date().toISOString();
           this.streamingMessage = undefined;
           this.render();
         } else {
@@ -614,18 +724,22 @@ class Permabot {
     const timeout = setTimeout(() => controller.abort(), this.config.requestTimeoutMs ?? 120000);
     this.setStatus("Waiting for response from model server…");
     let response: Response;
+    const requestStartedAt = new Date().toISOString();
+    this.recordAudit("Model", "Request started", JSON.stringify({endpoint:url,model:this.config.model,reasoningEffort:this.reasoningEffortSupported?(this.config.reasoningEffort??"high"):"server-default (parameter unsupported)",toolMode:this.textToolMode?"text-protocol":"native"}), "running");
     try {
       response = await fetch(url, {
         method: "POST", headers, signal: controller.signal,
         body: JSON.stringify({
           model: this.config.model, messages: [{ role: "system", content: buildSystemPrompt(this.textToolMode) }, ...this.conversation],
           ...(this.textToolMode ? {} : { tools: getToolDefinitions(), tool_choice: "auto" }), stream: true,
-          temperature: this.config.temperature ?? 0.2, max_tokens: this.config.maxTokens ?? 8192
+          temperature: this.config.temperature ?? 0.2, max_tokens: this.config.maxTokens ?? 8192,
+          ...(this.reasoningEffortSupported ? { reasoning_effort: this.config.reasoningEffort ?? "high" } : {})
         })
       });
     } catch (error) {
       clearTimeout(timeout);
       signal.removeEventListener("abort", abort);
+      this.recordAudit("Model", "Request connection failed", String(error), controller.signal.aborted ? "cancelled" : "failed");
       if (controller.signal.aborted) throw new DOMException("Request aborted", "AbortError");
       throw new Error(`Could not connect to the configured model server: ${String(error)}`);
     }
@@ -633,6 +747,13 @@ class Permabot {
       clearTimeout(timeout);
       signal.removeEventListener("abort", abort);
       const errorBody = (await response.text()).slice(0, 2000);
+      this.recordAudit("Model", "Request rejected", JSON.stringify({endpoint:url,httpStatus:response.status,elapsedMs:Date.now()-Date.parse(requestStartedAt),detail:errorBody.slice(0,500)}), "failed");
+      if (response.status === 400 && this.reasoningEffortSupported && /reasoning_effort|reasoning effort/i.test(errorBody) && /unsupported|unknown|unrecognized|not allowed|extra field/i.test(errorBody)) {
+        this.reasoningEffortSupported = false;
+        this.addMessage("status", "The model server rejected reasoning_effort. Retrying with the server default; the requested effort could not be enforced.", "muted");
+        this.recordAudit("Model", "Reasoning effort unsupported", errorBody.slice(0,500), "fallback");
+        return await this.chatCompletion(signal);
+      }
       if (response.status === 400 && !this.textToolMode && isToolCallingUnsupported(errorBody)) {
         this.textToolMode = true;
         this.addMessage("status", "This model rejects API tool definitions. Permabot is switching to its text-command protocol and retrying without tools.", "muted");
@@ -645,6 +766,7 @@ class Permabot {
       signal.removeEventListener("abort", abort);
       throw new Error("Model server returned an empty streaming response.");
     }
+    this.recordAudit("Model", "Response accepted", JSON.stringify({endpoint:url,httpStatus:response.status,contentType:response.headers.get("content-type"),elapsedMs:Date.now()-Date.parse(requestStartedAt)}));
     this.setStatus("Receiving response from model server…");
     let content = "";
     let thinkingText = "";
@@ -685,13 +807,16 @@ class Permabot {
         }
       }
     } catch (error) {
+      this.recordAudit("Model", "Response stream interrupted", String(error), signal.aborted || controller.signal.aborted ? "cancelled" : "failed");
       if (signal.aborted || controller.signal.aborted) throw new DOMException("Request aborted", "AbortError");
       throw error;
     } finally {
       clearTimeout(timeout);
       signal.removeEventListener("abort", abort);
     }
+    this.recordAudit("Model", "Response stream completed", JSON.stringify({elapsedMs:Date.now()-Date.parse(requestStartedAt),reasoningBytes:Buffer.byteLength(thinkingText,"utf8"),answerBytes:Buffer.byteLength(content,"utf8"),toolCalls:calls.size}));
     if (thinkingText.trim()) this.addMessage("thinking", thinkingText, "muted");
+    else this.addMessage("status", "The model server did not return a separate reasoning field for this response.", "muted");
     if (this.textToolMode) {
       const parsed = parseTextToolCalls(content);
       if (parsed.toolCalls.length) {
@@ -709,9 +834,9 @@ class Permabot {
     catch { return { error: "Tool arguments were not valid JSON." }; }
     try {
       switch (call.function.name) {
-        case "list_files": return { files: this.workspaceFiles().listFiles(String(args.path ?? ".")) };
-        case "read_file": return { content: this.workspaceFiles().readFile(String(args.path ?? "")) };
-        case "search_files": return { matches: this.workspaceFiles().searchFiles(String(args.query ?? "")) };
+        case "list_files": { const p=String(args.path??"."); this.setStatus("Listing directory: "+p); const files=this.workspaceFiles().listFiles(p); this.recordAudit("Workspace","Directory listing",JSON.stringify({path:p,count:files.length,entries:files.slice(0,100),truncated:files.length>100})); return { files }; }
+        case "read_file": { const p=String(args.path??""); this.setStatus("Reading file: "+p); const content=this.workspaceFiles().readFile(p); this.recordAudit("Workspace","File read",p+" — "+Buffer.byteLength(content,"utf8")+" bytes"); return { content }; }
+        case "search_files": { const q=String(args.query??""); this.setStatus("Searching workspace: "+q); const matches=this.workspaceFiles().searchFiles(q); this.recordAudit("Workspace","File search",JSON.stringify({query:q,matchCount:matches.length,matches:matches.slice(0,100),truncated:matches.length>100})); return { matches }; }
         case "propose_file_change": {
           const relative = String(args.path ?? "");
           const operation = args.operation;
@@ -721,6 +846,7 @@ class Permabot {
           if (operation === "create" && exists) throw new Error("Cannot propose create: file already exists.");
           if (operation !== "create" && !exists) throw new Error("Cannot update or delete a file that does not exist.");
           const original = exists ? fs.readFileSync(target, "utf8") : null;
+          if(exists)this.recordAudit("Workspace","File read for change proposal",relative+" — "+Buffer.byteLength(original??"","utf8")+" bytes");
           if (exists && Buffer.byteLength(original!, "utf8") > MAX_FILE_BYTES) throw new Error("File is too large to edit.");
           if (typeof args.content !== "string" && operation !== "delete") throw new Error("File content must be a string.");
           const proposed = operation === "delete" ? null : String(args.content);
@@ -731,9 +857,12 @@ class Permabot {
             toolCallId: call.id, toolName: call.function.name, toolArguments: call.function.arguments
           };
           this.changes.push(change);
+          this.recordAudit("Approval","File change proposed",operation+" "+relative,"pending approval");
           return "pending";
         }
         case "propose_command": {
+          const latestUserMessage = [...this.messages].reverse().find(message => message.kind === "user");
+          if (latestUserMessage) latestUserMessage.commandHandled = true;
           const command = String(args.command ?? "");
           this.setStatus("Preparing command for approval…");
           if (!command.trim()) throw new Error("Command must not be empty.");
@@ -744,6 +873,7 @@ class Permabot {
             status: "pending", toolCallId: call.id, toolName: call.function.name, toolArguments: call.function.arguments
           };
           this.commands.push(pending);
+          this.recordAudit("Command","Command proposed",JSON.stringify({command,cwd}),"pending approval");
           this.setStatus("Waiting for your approval to run: " + command);
           return "pending";
         }
@@ -762,6 +892,7 @@ class Permabot {
         settled = true;
         run.status = status;
         run.exitCode = code;
+        run.completedAt = new Date().toISOString();
         this.activeProcess = undefined;
         this.render();
         resolve({ status, exitCode: code });
@@ -769,16 +900,17 @@ class Permabot {
       try {
         const child = spawn(command, { cwd, shell: true, windowsHide: true });
         this.activeProcess = child;
+        child.once("spawn", () => { run.status = "running"; run.startedAt = new Date().toISOString(); this.setStatus("Running command: " + command); this.recordAudit("Command", "Process spawned", JSON.stringify({command,cwd,startedAt:run.startedAt}), "running"); this.render(); });
         this.cancelRequested = false;
-        child.stdout.on("data", (chunk: Buffer) => { run.output += chunk.toString(); this.renderTerminal(); });
-        child.stderr.on("data", (chunk: Buffer) => { run.output += chunk.toString(); this.renderTerminal(); });
-        child.on("error", (error) => { run.output += error.message; finish("failed", null); });
+        child.stdout.on("data", (chunk: Buffer) => { const value=chunk.toString(); run.stdout=(run.stdout??"")+value; run.output += value; this.renderTerminal(); });
+        child.stderr.on("data", (chunk: Buffer) => { const value=chunk.toString(); run.stderr=(run.stderr??"")+value; run.output += value; this.renderTerminal(); });
+        child.on("error", (error) => { run.stderr = (run.stderr ?? "") + error.message; run.output += error.message; finish("failed", null); });
         child.on("close", (code, signal) => {
           if (this.cancelRequested) finish("cancelled", code);
           else if (signal) finish("failed", code);
           else finish(code === 0 ? "completed" : "failed", code);
         });
-      } catch (error) { run.output += String(error); finish("failed", null); }
+      } catch (error) { run.stderr = (run.stderr ?? "") + String(error); run.output += String(error); finish("failed", null); }
     });
   }
 
@@ -796,6 +928,11 @@ class Permabot {
 
   private async onChatMessage(message: any): Promise<void> {
     try {
+      if (message.type === "ready") { this.render(); return; }
+      if (message.type === "newSession") { this.createSession(); this.render(); return; }
+      if (message.type === "switchSession") { if(this.busy){this.addMessage("status","Cannot switch sessions while a request or command is active.","muted");return;} const selected=this.sessions.find(x=>x.id===String(message.id)); if(selected){this.persistSessions();this.loadSession(selected);} this.render(); return; }
+      if (message.type === "renameSession") { const active=this.sessions.find(x=>x.id===this.activeSessionId); if(active){const title=await vscode.window.showInputBox({prompt:"Rename chat session",value:active.title});if(title&&title.trim())active.title=title.trim().slice(0,80);} this.persistSessions(); this.render(); return; }
+      if (message.type === "deleteSession") { const confirm=await vscode.window.showWarningMessage("Delete this chat session and its history?",{modal:true},"Delete"); if(confirm!=="Delete")return; if(this.sessions.length>1){this.persistSessions();this.sessions=this.sessions.filter(x=>x.id!==this.activeSessionId);this.loadSession(this.sessions[0]);}else {this.messages=[];this.conversation=[];this.changes=[];this.commands=[];this.runs=[];this.audit=[];const current=this.sessions[0];current.title="New chat";current.createdAt=new Date().toISOString();this.persistSessions();}this.persistSessions();this.render();return; }
       if (message.type === "submit") await this.submitPrompt(String(message.prompt ?? ""));
       else if (message.type === "settings") await this.openSettings();
       else if (message.type === "updates") await this.checkForUpdates(true);
@@ -816,13 +953,14 @@ class Permabot {
   }
 
   private addMessage(kind: Message["kind"], text: string, presentation: Message["presentation"]): void {
-    this.messages.push({ kind, text, presentation });
+    this.messages.push({ id: crypto.randomUUID(), timestamp: new Date().toISOString(), kind, text, presentation });
+    this.persistSessions();
     this.render();
   }
 
   private updateStreamingFinal(text: string): void {
     if (!this.streamingMessage) {
-      this.streamingMessage = { kind: "final", presentation: "normal", text };
+      this.streamingMessage = { id: crypto.randomUUID(), timestamp: new Date().toISOString(), kind: "final", presentation: "normal", text };
       this.messages.push(this.streamingMessage);
     } else {
       this.streamingMessage.text = text;
@@ -831,6 +969,7 @@ class Permabot {
   }
 
   private render(): void {
+    this.persistSessions();
     if (this.chatView) void this.chatView.webview.postMessage({ type: "state", state: this.snapshot() });
     if (this.chat) void this.chat.webview.postMessage({ type: "state", state: this.snapshot() });
     this.renderTerminal();

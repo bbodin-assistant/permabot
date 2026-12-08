@@ -147,6 +147,41 @@ async function startMockOpenAIServer() {
       return;
     }
 
+    if (requestCount === 4) {
+      sseResponse(response, [
+        toolCallChunk("call_irrelevant_identity", "list_files", { path: "." }),
+        { id: "mock-chat-completion", object: "chat.completion.chunk", created: 1, model: "mock-coder",
+          choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }
+      ]);
+      return;
+    }
+
+    if (requestCount === 5) {
+      sseResponse(response, [
+        textChunk({ content: "permabot_tool> list_files path=." }),
+        { id: "mock-chat-completion", object: "chat.completion.chunk", created: 1, model: "mock-coder",
+          choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }
+      ]);
+      return;
+    }
+
+    if (requestCount === 6) {
+      sseResponse(response, [
+        textChunk({ content: "I ran echo toto successfully." }),
+        { id: "mock-chat-completion", object: "chat.completion.chunk", created: 1, model: "mock-coder",
+          choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }
+      ]);
+      return;
+    }
+
+    if (requestCount === 7) {
+      sseResponse(response, [
+        textChunk({ content: "The approved command completed with exit code 0 and printed toto." }),
+        { id: "mock-chat-completion", object: "chat.completion.chunk", created: 1, model: "mock-coder", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }
+      ]);
+      return;
+    }
+
     response.writeHead(500);
     response.end("Unexpected extra model request");
   });
