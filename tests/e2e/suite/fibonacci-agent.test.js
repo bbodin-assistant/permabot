@@ -91,7 +91,7 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     assert.match(selfCheckMessages[0].text, /reasoning: supported/);
     assert.match(selfCheckMessages[0].text, /32,768 tokens/);
     assert.equal(snapshot.messages.some(message => message.text.startsWith("Model server:")), false, "Verbose model-show output must stay out of the chat transcript.");
-    assert.equal(snapshot.messages.some(message => /^\\[\\d{1,2}\\//.test(message.text)), false, "Audit messages must not embed a second timestamp.");
+    assert.equal(snapshot.messages.some(message => message.text.startsWith("[")), false, "Audit messages must not embed a second timestamp.");
 
     assert.ok(
       snapshot.messages?.some((message) =>
