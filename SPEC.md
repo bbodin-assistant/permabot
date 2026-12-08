@@ -50,17 +50,28 @@ Every user, assistant, thinking, status, tool, approval, and tool-result event m
 
 Display timestamps for sent and received messages. Tool activity entries must also show when the operation was requested, started, and completed/failed/cancelled where applicable.
 
-## 4. Thinking and reasoning effort
+## 4. Model discovery, metadata, and reasoning capability
+
+- Before using a configured model, query `GET /v1/models` and verify the selected model ID.
+- Populate the Settings model selector from the server's live `/v1/models` response.
+- On model selection, call `POST /api/show` where available, then fall back to `GET /v1/models/{id}`.
+- Display returned model information and the endpoint used in Settings.
+- Determine reasoning support only from explicit metadata: `reasoning`/`thinking` capabilities, a supported `reasoning_effort` parameter, or an explicit boolean capability flag. Never infer support from model names.
+- Enable reasoning-effort selection only when support is explicitly advertised; otherwise disable it and explain why.
+- Inspect the selected model before the first chat request after startup or a model change. Send `reasoning_effort` only when model support is confirmed and the server has not rejected the parameter.
+- Audit model-list and model-detail requests/responses without logging credentials.
+
+## 5. Thinking and reasoning effort
 
 - Render provider-supplied reasoning content separately from final answers in a muted, expandable section.
 - Do not fabricate, infer, or expose hidden model reasoning. Show only reasoning fields actually returned by the configured server.
 - When the server returns no reasoning field, show a clear activity/status indicator while work is in progress; explain that the provider did not return separate reasoning content.
 - Add a user-configurable reasoning effort setting with supported values `low`, `medium`, and `high`.
-- Default reasoning effort is **high**.
+- Default reasoning effort is **high**, but it is selectable and sent only for models advertising support.
 - Send the configured value using the OpenAI-compatible `reasoning_effort` request field. If the server rejects or ignores this field, show a clear compatibility message and do not claim the requested effort was applied.
 - Expose the setting in Permabot Settings and persist it in `.permabot/config.json`.
 
-## 5. Activity and audit trail
+## 6. Activity and audit trail
 
 ### 5.1 Complete visible activity log
 
@@ -96,7 +107,7 @@ The chat must provide a chronological, inspectable activity timeline. Log all op
 - Read-only self-check subprocesses must be explicitly listed in the activity log, with their command, arguments, working directory, and result.
 - Tests must verify that a conversational prompt such as “Who are you?” does not trigger workspace tools or shell commands.
 
-## 6. Model protocol and agent behavior
+## 7. Model protocol and agent behavior
 
 - Support native OpenAI-compatible tool/function calling.
 - If the server rejects API tools, retry using the documented text-command protocol.
@@ -108,7 +119,7 @@ The chat must provide a chronological, inspectable activity timeline. Log all op
 - Bound tool-call rounds and support cancellation.
 - A model's assertion that it performed an action is not evidence that the action occurred.
 
-## 7. Workspace tools and boundaries
+## 8. Workspace tools and boundaries
 
 Initial tools:
 | Tool | Access | Behavior |
@@ -126,7 +137,7 @@ Initial tools:
 - Reject binary files and enforce documented file-size limits.
 - Do not access files outside the workspace.
 
-## 8. File-change lifecycle
+## 9. File-change lifecycle
 
 Each proposal has a unique ID, session ID, relative path, operation, original content/hash, proposed content, unified diff, timestamps, and status.
 
@@ -139,7 +150,7 @@ Each proposal has a unique ID, session ID, relative path, operation, original co
 7. Record applied/failed outcome and timestamp.
 8. Rejection must not alter the workspace.
 
-## 9. Command lifecycle
+## 10. Command lifecycle
 
 Each command record has a unique ID, session ID, exact command, working directory, explanation, proposal/approval/start/end timestamps, stdout, stderr, exit code, and status.
 
@@ -152,7 +163,7 @@ Each command record has a unique ID, session ID, exact command, working director
 7. Support cancellation and record its outcome.
 8. Never report success unless the process completed with exit code 0.
 
-## 10. Configuration
+## 11. Configuration
 
 Workspace configuration: `.permabot/config.json`.
 
@@ -183,7 +194,7 @@ Example:
 
 Never store or log API key values. Validate settings and report unsupported server parameters explicitly.
 
-## 11. UI requirements
+## 12. UI requirements
 
 - Chat transcript with timestamped user, assistant, thinking, status, and activity entries.
 - Persistent composer pinned to the bottom.
@@ -193,9 +204,9 @@ Never store or log API key values. Validate settings and report unsupported serv
 - Auditable activity timeline with filters/details where practical.
 - Pending file changes and command approvals with explicit actions.
 - Separate terminal view with streaming stdout/stderr and stop action.
-- Settings view includes reasoning effort and displays the effective configured value.
+- Settings loads the live `/v1/models` list, displays selected-model details from `/api/show` or `/v1/models/{id}`, and enables reasoning effort only when explicitly supported.
 
-## 12. Architecture
+## 13. Architecture
 
 - Extension host: VS Code integration, session persistence, workspace access, config, command process lifecycle, audit events.
 - Chat webview: transcript, timestamps, session controls, activity details, approvals, composer, status.
@@ -206,7 +217,7 @@ Never store or log API key values. Validate settings and report unsupported serv
 - Command runner: exact approved command, streaming output, exit status, cancellation.
 - Storage: versioned persistent sessions and append-only action records.
 
-## 13. Non-functional requirements
+## 14. Non-functional requirements
 
 - TypeScript with strict type checking.
 - No mandatory external backend, telemetry, or third-party prompt upload.
@@ -216,7 +227,7 @@ Never store or log API key values. Validate settings and report unsupported serv
 - Audit data must distinguish locally verified events from model-generated statements.
 - Tests cover session persistence/isolation, timestamps, audit completeness, no hidden execution, command status truthfulness, tool-less protocol, reasoning effort, and view switching.
 
-## 14. Acceptance criteria
+## 15. Acceptance criteria
 
 1. A prompt such as “Who are you?” receives a direct conversational answer and does not list/read/search files or run commands.
 2. Switching tabs and reopening the view preserves the current session.
@@ -229,11 +240,11 @@ Never store or log API key values. Validate settings and report unsupported serv
 9. `echo toto` is proposed, approved, executed, and reported with verifiable output/exit status; if not approved, it is not run.
 10. The activity log shows exact command, cwd, process state, stdout, stderr, exit code, and timestamps.
 11. Thinking content is expandable when the provider supplies it; otherwise a truthful activity indicator is shown.
-12. Reasoning effort defaults to high, can be changed in Settings/config, and is sent in requests.
+12. Model selection comes from `/v1/models`; selected-model details are displayed, and reasoning effort is available and sent only when the model explicitly advertises support.
 13. All previous Permabot requirements remain: safe workspace boundaries, diff previews, stale-file protection, explicit approvals, terminal streaming, cancellation, self-check, update checker, and tool-less server fallback.
 14. This specification is the contract: implementation and tests must be updated whenever requirements change.
 
-## 15. Previously requested product requirements retained
+## 16. Previously requested product requirements retained
 
 - Startup self-check: report OS/platform, workspace, Node, available local tools, server/model availability, SSE support, and API-tool support. Log each local probe.
 - Auto-open chat at startup (user configurable).
