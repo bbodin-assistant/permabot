@@ -690,9 +690,9 @@ class Permabot {
   private systemPrompt(): string {
     return [
       "You are Permabot, a coding agent operating only inside the active workspace.",
-      "Use list_files, read_file, and search_files to inspect the workspace when useful.",
-      "For every file write, call propose_file_change and wait for user approval; never claim it is written before approval.",
-      "For every shell command, call propose_command and wait for user approval; never execute commands yourself.",
+      this.textToolMode
+        ? `Native API tools are unavailable. To call a tool, output exactly <permabot_tool>{"name":"TOOL_NAME","arguments":{...}}</permabot_tool>. Valid names: list_files ({path}), read_file ({path}), search_files ({query}), propose_file_change ({path,operation,content}), propose_command ({command,cwd,explanation}). Use valid JSON and no markdown fences. When no tool is needed, answer normally. Never invent tool results.`
+        : "Use list_files, read_file, and search_files to inspect the workspace when useful. For every file write, call propose_file_change and wait for user approval; never claim it is written before approval. For every shell command, call propose_command and wait for user approval; never execute commands yourself.",
       "After a user approves a proposal, continue the task using the returned tool result. Be concise and report verified outcomes.",
       "Do not access paths outside the workspace."
     ].join("\n");
