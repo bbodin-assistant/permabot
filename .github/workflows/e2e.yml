@@ -30,6 +30,6 @@ jobs:
         working-directory: tests/e2e
         run: npm install --no-audit --no-fund
 
-      - name: Run VS Code E2E suite (or skip until extension exists)
+      - name: Run VS Code E2E suite (extension is required)
         working-directory: tests/e2e
         run: xvfb-run -a npm test
