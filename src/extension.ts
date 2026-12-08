@@ -488,7 +488,7 @@ class Permabot {
     ];
     for (const check of checks) {
       const result = spawnSync(check.command, check.args, { cwd, encoding: "utf8", timeout: 3000, windowsHide: true });
-      const output = String(result.stdout || result.stderr || "").trim().split(/\\r?\\n/)[0].slice(0, 100);
+      const output = String(result.stdout || result.stderr || "").trim().split(/\r?\n/)[0].slice(0, 100);
       report.push("- " + check.name + ": " + (!result.error && result.status === 0 ? "available" + (output ? " (" + output + ")" : "") : "unavailable"));
     }
     const config = this.config;
@@ -533,8 +533,8 @@ class Permabot {
         }
       } catch (error) { report.push("- Chat/feature probe failed: " + (error instanceof Error ? error.message : String(error))); }
     }
-    const summary = report.join("\\n");
-    this.conversation.push({ role: "system", content: "Environment and server self-check results, verified by Permabot. Use these facts when planning work:\\n" + summary });
+    const summary = report.join("\n");
+    this.conversation.push({ role: "system", content: "Environment and server self-check results, verified by Permabot. Use these facts when planning work:\n" + summary });
     this.addMessage("status", summary, "muted");
   }
   private loadConfiguration(): void {
