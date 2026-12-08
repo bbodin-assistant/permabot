@@ -187,7 +187,8 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     assert.ok(snapshot.audit.some(event => event.action === "Malformed tool protocol rejected" && event.status === "blocked"));
     assert.ok(snapshot.audit.some(event => event.action === "Format-repair retry requested" && event.status === "retry"));
     assert.ok(snapshot.messages.some(message => message.kind === "status" && /asking it once to correct the format/i.test(message.text)));
-    assert.equal(snapshot.messages.some(message => message.text.includes("<permabot_tool>propose_file_change")), false, "Malformed raw tool syntax must not leak into the transcript.");
+    assert.equal(snapshot.messages.some(message => message.kind === "final" && message.text.includes("<permabot_tool>propose_file_change")), false, "Malformed raw tool syntax must not appear as an assistant answer.");
+    assert.ok(snapshot.messages.some(message => message.kind === "request" && message.text.includes("<permabot_tool>propose_file_change")), "The exact malformed response must remain visible in the correction request inspector.");
     assert.match(snapshot.messages.filter(message => message.kind === "request").at(-1).text, /FORMAT VALIDATION FAILED/);
     const proposal = snapshot.pendingChanges.find(change => change.path === "recovered.txt");
     await vscode.commands.executeCommand("permabot.testing.acceptChange", proposal.id);
