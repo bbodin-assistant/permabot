@@ -99,6 +99,7 @@ class Permabot {
   }
 
   private createSession(title = "New chat"): void {
+    if (this.activeSessionId) this.persistSessions();
     const now = new Date().toISOString();
     const session = { id: crypto.randomUUID(), title, createdAt: now, updatedAt: now, messages: [], conversation: [], changes: [], commands: [], runs: [], audit: [] };
     this.sessions.push(session);
@@ -309,7 +310,7 @@ class Permabot {
   }
 
   testingNewSession(): void { this.createSession(); this.render(); }
-  testingSwitchSession(id: string): void { const selected=this.sessions.find(item=>item.id===id); if(selected){this.loadSession(selected);this.render();} }
+  testingSwitchSession(id: string): void { const selected=this.sessions.find(item=>item.id===id); if(selected){this.persistSessions();this.loadSession(selected);this.render();} }
 
   snapshot(): Snapshot {
     return {
@@ -333,6 +334,8 @@ class Permabot {
     this.setStatus("Sending prompt to model server…");
     this.streamingMessage = undefined;
     this.messages.push({ id: crypto.randomUUID(), timestamp: new Date().toISOString(), kind: "user", presentation: "normal", text: prompt });
+    const activeSession=this.sessions.find(item=>item.id===this.activeSessionId);
+    if(activeSession&&activeSession.title==="New chat")activeSession.title=prompt.trim().slice(0,48);
     this.conversation.push({ role: "user", content: prompt });
     this.messages.push({ id: crypto.randomUUID(), timestamp: new Date().toISOString(), kind: "status", presentation: "muted", text: "Thinking…" });
     this.render();
@@ -656,6 +659,7 @@ class Permabot {
         this.conversation.push({ role: "assistant", content: result.content });
         if (this.streamingMessage) {
           this.streamingMessage.text = result.content;
+          this.streamingMessage.completedAt = new Date().toISOString();
           this.streamingMessage = undefined;
           this.render();
         } else {
@@ -893,9 +897,9 @@ class Permabot {
     try {
       if (message.type === "ready") { this.render(); return; }
       if (message.type === "newSession") { this.createSession(); this.render(); return; }
-      if (message.type === "switchSession") { if(this.busy){this.addMessage("status","Cannot switch sessions while a request or command is active.","muted");return;} const selected=this.sessions.find(x=>x.id===String(message.id)); if(selected)this.loadSession(selected); this.render(); return; }
+      if (message.type === "switchSession") { if(this.busy){this.addMessage("status","Cannot switch sessions while a request or command is active.","muted");return;} const selected=this.sessions.find(x=>x.id===String(message.id)); if(selected){this.persistSessions();this.loadSession(selected);} this.render(); return; }
       if (message.type === "renameSession") { const active=this.sessions.find(x=>x.id===this.activeSessionId); if(active&&String(message.title||"").trim())active.title=String(message.title).trim().slice(0,80); this.persistSessions(); this.render(); return; }
-      if (message.type === "deleteSession") { if(this.sessions.length>1){this.sessions=this.sessions.filter(x=>x.id!==this.activeSessionId);this.loadSession(this.sessions[0]);}else this.createSession();this.persistSessions();this.render();return; }
+      if (message.type === "deleteSession") { if(this.sessions.length>1){this.persistSessions();this.sessions=this.sessions.filter(x=>x.id!==this.activeSessionId);this.loadSession(this.sessions[0]);}else {this.messages=[];this.conversation=[];this.changes=[];this.commands=[];this.runs=[];this.audit=[];const current=this.sessions[0];current.title="New chat";current.createdAt=new Date().toISOString();this.persistSessions();}this.persistSessions();this.render();return; }
       if (message.type === "submit") await this.submitPrompt(String(message.prompt ?? ""));
       else if (message.type === "settings") await this.openSettings();
       else if (message.type === "updates") await this.checkForUpdates(true);
