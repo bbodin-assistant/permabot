@@ -524,8 +524,8 @@ class Permabot {
 
   private explicitCommandFromLatestPrompt(): string | undefined {
     const latest = [...this.messages].reverse().find((message) => message.kind === "user")?.text ?? "";
-    if (!/\\b(?:run|execute)\\b/i.test(latest)) return undefined;
-    const match = latest.match(/\\b(?:run|execute)\\s+(?:the\\s+)?(?:command\\s+)?[\"'\x60]([^\"'\x60]+)[\"'\x60]/i);
+    if (!/\b(?:run|execute)\b/i.test(latest)) return undefined;
+    const match = latest.match(/\b(?:run|execute)\s+(?:the\s+)?(?:command\s+)?[\"'\x60]([^\"'\x60]+)[\"'\x60]/i);
     return match?.[1]?.trim() || undefined;
   }
 
