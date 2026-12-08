@@ -247,11 +247,12 @@ class Permabot {
     );
     panel.webview.html = this.settingsHtml(current);
     panel.webview.onDidReceiveMessage(async (message) => {
+      if (message.type === "close") { panel.dispose(); return; }
       if (message.type !== "save") return;
       try {
         const value = message.config as Config;
         if (!value || value.provider !== "openai-compatible" ||
-            typeof value.baseUrl !== "string" || !/^https?:\\/\\//i.test(value.baseUrl) ||
+            typeof value.baseUrl !== "string" || !/^https?:\/\//i.test(value.baseUrl) ||
             typeof value.model !== "string" || !value.model.trim() ||
             typeof value.apiKeyEnv !== "string" ||
             !Number.isFinite(value.temperature) || !Number.isInteger(value.maxTokens) ||
@@ -259,7 +260,7 @@ class Permabot {
           throw new Error("Check the provider, HTTP(S) base URL, model, and numeric settings.");
         }
         fs.mkdirSync(path.dirname(file), { recursive: true });
-        const serialized = JSON.stringify(value, null, 2) + "\\n";
+        const serialized = JSON.stringify(value, null, 2) + "\n";
         const temp = file + ".tmp";
         fs.writeFileSync(temp, serialized, { flag: "w" });
         fs.renameSync(temp, file);
