@@ -84,6 +84,7 @@ class Permabot {
   private modelSupportsReasoning = false;
   private selfCheckComplete = false;
   private streamingMessage?: Message;
+  private streamingThinkingMessage?: Message;
   private requestAbort?: AbortController;
   private activeProcess?: ChildProcessWithoutNullStreams;
   private cancelRequested = false;
@@ -120,6 +121,7 @@ class Permabot {
     this.runs = session.runs ?? [];
     this.audit = session.audit ?? [];
     this.streamingMessage = undefined;
+    this.streamingThinkingMessage = undefined;
     this.statusText = "Ready";
   }
 
@@ -342,6 +344,7 @@ class Permabot {
     this.busy = true;
     this.setStatus("Sending prompt to model server…");
     this.streamingMessage = undefined;
+    this.streamingThinkingMessage = undefined;
     this.messages.push({ id: crypto.randomUUID(), timestamp: new Date().toISOString(), kind: "user", presentation: "normal", text: prompt });
     const activeSession=this.sessions.find(item=>item.id===this.activeSessionId);
     if(activeSession&&activeSession.title==="New chat")activeSession.title=prompt.trim().slice(0,48);
@@ -632,8 +635,23 @@ class Permabot {
   }
 
   private async agentLoop(signal: AbortSignal): Promise<void> {
+    let protocolRepairAttempts = 0;
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       const result = await this.chatCompletion(signal);
+      if (result.protocolError) {
+        this.recordAudit("Validation", "Malformed tool protocol rejected", result.protocolError, "blocked");
+        if (protocolRepairAttempts < 1) {
+          protocolRepairAttempts++;
+          this.addMessage("status", "The model returned an invalid tool payload. No action was taken. Asking it once to correct the format…", "muted");
+          this.conversation.push({ role: "assistant", content: result.rawContent ?? result.content });
+          this.conversation.push({ role: "user", content: "FORMAT VALIDATION FAILED: " + result.protocolError + " Retry the requested action using exactly one complete valid <permabot_tool>{\"name\":\"TOOL_NAME\",\"arguments\":{...}}</permabot_tool> block with valid JSON and required arguments. Do not claim the action was performed. If you cannot produce a valid call, explain why without a tool marker." });
+          this.recordAudit("Validation", "Format-repair retry requested", "One bounded correction attempt; no tool executed before validation.", "retry");
+          continue;
+        }
+        this.addMessage("final", "I could not produce a valid tool request after one format-correction attempt. No workspace action was performed. Please retry or clarify the requested file operation.", "normal");
+        this.setStatus("Stopped: invalid tool format; no action taken.");
+        return;
+      }
       if (!result.toolCalls.length) {
         const latestPromptForText = [...this.messages].reverse().find(message => message.kind === "user")?.text ?? "";
         const suspiciousToolText = /permabot_tool|\b(?:list_files|read_file|search_files|propose_command|propose_file_change)\b/i.test(result.content);
@@ -732,7 +750,7 @@ class Permabot {
     finally { this.busy = false; this.requestAbort = undefined; this.render(); }
   }
 
-  private async chatCompletion(signal: AbortSignal): Promise<{ content: string; toolCalls: ToolCall[] }> {
+  private async chatCompletion(signal: AbortSignal): Promise<{ content: string; toolCalls: ToolCall[]; protocolError?: string; rawContent?: string }> {
     if (!this.config) throw new Error("Permabot is not configured. Create .permabot/config.json.");
     const base = this.config.baseUrl.replace(/\/+$/, "");
     const url = base.endsWith("/v1") ? base + "/chat/completions" : base + "/v1/chat/completions";
@@ -746,16 +764,19 @@ class Permabot {
     this.setStatus("Waiting for response from model server…");
     let response: Response;
     const requestStartedAt = new Date().toISOString();
+    const requestPayload = {
+      model: this.config.model, messages: [{ role: "system", content: buildSystemPrompt(this.textToolMode) }, ...this.conversation],
+      ...(this.textToolMode ? {} : { tools: getToolDefinitions(), tool_choice: "auto" }), stream: true,
+      temperature: this.config.temperature ?? 0.2, max_tokens: this.config.maxTokens ?? 8192,
+      ...(this.reasoningEffortSupported && this.modelSupportsReasoning ? { reasoning_effort: this.config.reasoningEffort ?? "high" } : {})
+    };
+    const requestBody = JSON.stringify(requestPayload);
+    this.addMessage("request", JSON.stringify({ method: "POST", endpoint: url, headers: { "Content-Type": "application/json", "Accept": "text/event-stream", "Authorization": apiKey ? "Bearer [REDACTED]" : "(not set)" }, body: requestBody }, null, 2), "muted");
     this.recordAudit("Model", "Request started", JSON.stringify({endpoint:url,model:this.config.model,reasoningEffort:this.reasoningEffortSupported?(this.config.reasoningEffort??"high"):"server-default (parameter unsupported)",toolMode:this.textToolMode?"text-protocol":"native"}), "running");
     try {
       response = await fetch(url, {
         method: "POST", headers, signal: controller.signal,
-        body: JSON.stringify({
-          model: this.config.model, messages: [{ role: "system", content: buildSystemPrompt(this.textToolMode) }, ...this.conversation],
-          ...(this.textToolMode ? {} : { tools: getToolDefinitions(), tool_choice: "auto" }), stream: true,
-          temperature: this.config.temperature ?? 0.2, max_tokens: this.config.maxTokens ?? 8192,
-          ...(this.reasoningEffortSupported && this.modelSupportsReasoning ? { reasoning_effort: this.config.reasoningEffort ?? "high" } : {})
-        })
+        body: requestBody
       });
     } catch (error) {
       clearTimeout(timeout);
@@ -809,7 +830,7 @@ class Permabot {
           try { payload = JSON.parse(data); } catch { continue; }
           const delta = payload.choices?.[0]?.delta ?? {};
           const thinking = delta.reasoning_content ?? delta.reasoning;
-          if (typeof thinking === "string" && thinking) thinkingText += thinking;
+          if (typeof thinking === "string" && thinking) { thinkingText += thinking; this.updateStreamingThinking(thinking); }
           if (typeof delta.content === "string" && delta.content) {
             content += delta.content;
             this.updateStreamingFinal(content);
@@ -836,14 +857,12 @@ class Permabot {
       signal.removeEventListener("abort", abort);
     }
     this.recordAudit("Model", "Response stream completed", JSON.stringify({elapsedMs:Date.now()-Date.parse(requestStartedAt),reasoningBytes:Buffer.byteLength(thinkingText,"utf8"),answerBytes:Buffer.byteLength(content,"utf8"),toolCalls:calls.size}));
-    if (thinkingText.trim()) this.addMessage("thinking", thinkingText, "muted");
+    if (this.streamingThinkingMessage) { this.streamingThinkingMessage.completedAt = new Date().toISOString(); this.streamingThinkingMessage = undefined; }
     else this.addMessage("status", "The model server did not return a separate reasoning field for this response.", "muted");
     if (this.textToolMode) {
       const parsed = parseTextToolCalls(content);
-      if (parsed.toolCalls.length) {
-        content = parsed.content;
-        this.updateStreamingFinal(content);
-      }
+      if (parsed.protocolError) return { content: parsed.content, rawContent: content, toolCalls: [], protocolError: parsed.protocolError };
+      if (parsed.toolCalls.length) { content = parsed.content; this.updateStreamingFinal(content); }
       return { content, toolCalls: parsed.toolCalls };
     }
     return { content, toolCalls: [...calls.values()] };
@@ -854,6 +873,17 @@ class Permabot {
     try { args = JSON.parse(call.function.arguments || "{}"); }
     catch { return { error: "Tool arguments were not valid JSON." }; }
     try {
+      const requiredString = (key: string): boolean => typeof args[key] === "string" && args[key].trim().length > 0;
+      const optionalString = (key: string): boolean => args[key] === undefined || typeof args[key] === "string";
+      const validationErrors: string[] = [];
+      if (!args || typeof args !== "object" || Array.isArray(args)) return { error: "Tool arguments must be a JSON object." };
+      if (call.function.name === "list_files" && !optionalString("path")) validationErrors.push("path must be a string");
+      if (call.function.name === "read_file" && !requiredString("path")) validationErrors.push("path is required and must be a non-empty string");
+      if (call.function.name === "search_files" && !requiredString("query")) validationErrors.push("query is required and must be a non-empty string");
+      if (call.function.name === "propose_file_change") { if (!requiredString("path")) validationErrors.push("path is required"); if (!["create", "update", "delete"].includes(args.operation)) validationErrors.push("operation must be create, update, or delete"); if (args.operation !== "delete" && typeof args.content !== "string") validationErrors.push("content must be a string for create/update"); }
+      if (call.function.name === "propose_command") { if (!requiredString("command")) validationErrors.push("command is required"); if (!optionalString("cwd") || !optionalString("explanation")) validationErrors.push("cwd and explanation must be strings when provided"); }
+      if (validationErrors.length) { const error = "Tool validation failed: " + validationErrors.join("; "); this.recordAudit("Validation", "Tool arguments rejected", call.function.name + ": " + error, "blocked"); return { error }; }
+      if (!["list_files","read_file","search_files","propose_file_change","propose_command"].includes(call.function.name)) { const error = "Unknown tool name: " + call.function.name; this.recordAudit("Validation","Unknown tool rejected",error,"blocked"); return { error }; }
       switch (call.function.name) {
         case "list_files": { const p=String(args.path??"."); this.setStatus("Listing directory: "+p); const files=this.workspaceFiles().listFiles(p); this.recordAudit("Workspace","Directory listing",JSON.stringify({path:p,count:files.length,entries:files.slice(0,100),truncated:files.length>100})); return { files }; }
         case "read_file": { const p=String(args.path??""); this.setStatus("Reading file: "+p); const content=this.workspaceFiles().readFile(p); this.recordAudit("Workspace","File read",p+" — "+Buffer.byteLength(content,"utf8")+" bytes"); return { content }; }
@@ -979,7 +1009,16 @@ class Permabot {
     this.render();
   }
 
+  private updateStreamingThinking(delta: string): void {
+    if (!this.streamingThinkingMessage) {
+      this.streamingThinkingMessage = { id: crypto.randomUUID(), timestamp: new Date().toISOString(), kind: "thinking", presentation: "muted", text: delta, expanded: true };
+      this.messages.push(this.streamingThinkingMessage);
+    } else this.streamingThinkingMessage.text += delta;
+    this.render();
+  }
+
   private updateStreamingFinal(text: string): void {
+    if (this.streamingThinkingMessage) this.streamingThinkingMessage.expanded = false;
     if (!this.streamingMessage) {
       this.streamingMessage = { id: crypto.randomUUID(), timestamp: new Date().toISOString(), kind: "final", presentation: "normal", text };
       this.messages.push(this.streamingMessage);
