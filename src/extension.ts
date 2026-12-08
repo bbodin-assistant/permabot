@@ -355,7 +355,11 @@ class Permabot {
     const result = await this.executeCommand(proposal.command, cwd, run);
     this.setStatus("Command " + result.status + ": " + proposal.command);
     proposal.status = result.status;
-    this.appendToolResult(proposal.toolCallId, { ...result, output: run.output });
+    if (proposal.toolCallId.startsWith("manual:")) {
+      this.conversation.push({ role: "user", content: "Permabot command result: " + JSON.stringify({ command: proposal.command, ...result, output: run.output }) + ". Continue the task using this verified result." });
+    } else {
+      this.appendToolResult(proposal.toolCallId, { ...result, output: run.output });
+    }
     this.render();
     if (!this.hasPendingActions()) await this.resumeAgent();
   }
@@ -477,6 +481,7 @@ class Permabot {
     const summary = report.join("\n");
     this.conversation.push({ role: "system", content: "Environment and server self-check results, verified by Permabot. Use these facts when planning work:\n" + summary });
     this.addMessage("status", summary, "muted");
+    this.setStatus("Startup self-check complete.");
   }
   private workspaceFiles(): WorkspaceFiles {
     if (!this.workspace) throw new Error("No workspace is open.");
@@ -517,9 +522,30 @@ class Permabot {
     this.config = parsed;
   }
 
+  private explicitCommandFromLatestPrompt(): string | undefined {
+    const latest = [...this.messages].reverse().find((message) => message.kind === "user")?.text ?? "";
+    if (!/\\b(?:run|execute)\\b/i.test(latest)) return undefined;
+    const match = latest.match(/\\b(?:run|execute)\\s+(?:the\\s+)?(?:command\\s+)?[\"'\x60]([^\"'\x60]+)[\"'\x60]/i);
+    return match?.[1]?.trim() || undefined;
+  }
+
   private async agentLoop(signal: AbortSignal): Promise<void> {
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       const result = await this.chatCompletion(signal);
+      if (!result.toolCalls.length) {
+        const explicitCommand = this.explicitCommandFromLatestPrompt();
+        if (explicitCommand) {
+          if (this.streamingMessage) {
+            this.messages = this.messages.filter((message) => message !== this.streamingMessage);
+            this.streamingMessage = undefined;
+          }
+          const id = crypto.randomUUID();
+          this.commands.push({ id, command: explicitCommand, cwd: ".", explanation: "Prepared from your explicit request. Review the command before running it.", status: "pending", toolCallId: "manual:" + id, toolName: "propose_command", toolArguments: JSON.stringify({ command: explicitCommand, cwd: "." }) });
+          this.setStatus("Waiting for your approval to run: " + explicitCommand);
+          this.render();
+          return;
+        }
+      }
       if (result.toolCalls.length) {
         this.setStatus("Processing " + result.toolCalls.length + " requested tool call(s)…");
         if (this.textToolMode) {
