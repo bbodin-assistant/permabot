@@ -613,12 +613,12 @@ class Permabot {
       const result = await this.chatCompletion(signal);
       if (!result.toolCalls.length) {
         const latestPromptForText = [...this.messages].reverse().find(message => message.kind === "user")?.text ?? "";
-        const suspiciousToolText = /permabot_tool|\\b(?:list_files|read_file|search_files|propose_command|propose_file_change)\\b/i.test(result.content);
-        const promptNeedsNoTools = !/\\b(file|folder|directory|workspace|code|project|repository|repo|read|open|list|search|find|inspect|show|edit|change|create|delete|write|run|execute|command|test|build|install|git|terminal)\\b/i.test(latestPromptForText);
+        const suspiciousToolText = /permabot_tool|\b(?:list_files|read_file|search_files|propose_command|propose_file_change)\b/i.test(result.content);
+        const promptNeedsNoTools = !/\b(file|folder|directory|workspace|code|project|repository|repo|read|open|list|search|find|inspect|show|edit|change|create|delete|write|run|execute|command|test|build|install|git|terminal)\b/i.test(latestPromptForText);
         if (suspiciousToolText && promptNeedsNoTools) {
           this.recordAudit("Policy", "Tool-like assistant text suppressed", result.content.slice(0,300), "blocked");
           if (this.streamingMessage) { this.messages = this.messages.filter(message => message !== this.streamingMessage); this.streamingMessage = undefined; }
-          const direct = /\\bwho are you\\b|\\bwhat are you\\b/i.test(latestPromptForText)
+          const direct = /\bwho are you\b|\bwhat are you\b/i.test(latestPromptForText)
             ? "I am Permabot, a VS Code coding assistant. I can answer questions and, when asked, inspect workspace files, propose file changes, and run approved shell commands."
             : "I can answer that directly. I will only inspect the workspace when you ask me to.";
           this.conversation.push({ role: "assistant", content: direct });
