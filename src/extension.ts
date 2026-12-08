@@ -408,7 +408,7 @@ class Permabot {
     const cwd = this.workspaceFiles().resolveWorkspacePath(proposal.cwd || ".", true);
     proposal.status = "starting";
     this.recordAudit("Command","Command approved",JSON.stringify({command:proposal.command,cwd}),"approved");
-    const run: TerminalRun = { command: proposal.command, output: "", stdout: "", stderr: "", cwd, startedAt: new Date().toISOString(), exitCode: null, status: "starting" };
+    const run: TerminalRun = { command: proposal.command, output: "", stdout: "", stderr: "", cwd, exitCode: null, status: "starting" };
     this.runs.push(run);
     this.showTerminal();
     this.render();
@@ -878,17 +878,17 @@ class Permabot {
       try {
         const child = spawn(command, { cwd, shell: true, windowsHide: true });
         this.activeProcess = child;
-        child.once("spawn", () => { run.status = "running"; this.recordAudit("Command", "Process spawned", JSON.stringify({command,cwd,startedAt:run.startedAt}), "running"); this.render(); });
+        child.once("spawn", () => { run.status = "running"; run.startedAt = new Date().toISOString(); this.recordAudit("Command", "Process spawned", JSON.stringify({command,cwd,startedAt:run.startedAt}), "running"); this.render(); });
         this.cancelRequested = false;
         child.stdout.on("data", (chunk: Buffer) => { const value=chunk.toString(); run.stdout=(run.stdout??"")+value; run.output += value; this.renderTerminal(); });
         child.stderr.on("data", (chunk: Buffer) => { const value=chunk.toString(); run.stderr=(run.stderr??"")+value; run.output += value; this.renderTerminal(); });
-        child.on("error", (error) => { run.output += error.message; finish("failed", null); });
+        child.on("error", (error) => { run.stderr = (run.stderr ?? "") + error.message; run.output += error.message; finish("failed", null); });
         child.on("close", (code, signal) => {
           if (this.cancelRequested) finish("cancelled", code);
           else if (signal) finish("failed", code);
           else finish(code === 0 ? "completed" : "failed", code);
         });
-      } catch (error) { run.output += String(error); finish("failed", null); }
+      } catch (error) { run.stderr = (run.stderr ?? "") + String(error); run.output += String(error); finish("failed", null); }
     });
   }
 
