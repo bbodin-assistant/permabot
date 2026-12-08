@@ -347,7 +347,7 @@ class Permabot {
   async runCommand(id: string): Promise<void> {
     const proposal = this.commands.find((item) => item.id === id && item.status === "pending");
     if (!proposal) throw new Error("Pending command was not found.");
-    const cwd = this.resolveWorkspacePath(proposal.cwd || ".", true);
+    const cwd = this.workspaceFiles().resolveWorkspacePath(proposal.cwd || ".", true);
     proposal.status = "running";
     const run: TerminalRun = { command: proposal.command, output: "", exitCode: null, status: "running" };
     this.runs.push(run);
@@ -676,7 +676,7 @@ class Permabot {
           const relative = String(args.path ?? "");
           const operation = args.operation;
           if (!["create", "update", "delete"].includes(operation)) throw new Error("Unsupported file operation.");
-          const target = this.resolveWorkspacePath(relative, true);
+          const target = this.workspaceFiles().resolveWorkspacePath(relative, true);
           const exists = fs.existsSync(target);
           if (operation === "create" && exists) throw new Error("Cannot propose create: file already exists.");
           if (operation !== "create" && !exists) throw new Error("Cannot update or delete a file that does not exist.");
@@ -697,7 +697,7 @@ class Permabot {
           const command = String(args.command ?? "");
           if (!command.trim()) throw new Error("Command must not be empty.");
           const cwd = String(args.cwd ?? ".");
-          this.resolveWorkspacePath(cwd, true);
+          this.workspaceFiles().resolveWorkspacePath(cwd, true);
           const pending: PendingCommand = {
             id: crypto.randomUUID(), command, cwd, explanation: String(args.explanation ?? ""),
             status: "pending", toolCallId: call.id, toolName: call.function.name, toolArguments: call.function.arguments
