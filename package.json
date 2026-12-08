@@ -102,6 +102,16 @@
           "default": 120000,
           "minimum": 1000,
           "description": "Default model request timeout in milliseconds."
+        },
+        "permabot.reasoningEffort": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "default": "high",
+          "description": "Default reasoning effort sent to compatible model servers."
         }
       }
     }
