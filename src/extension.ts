@@ -89,7 +89,12 @@ class Permabot {
   constructor(private readonly context: vscode.ExtensionContext) {}
 
   async openChat(): Promise<void> {
-    this.loadConfiguration();
+    try {
+      this.loadConfiguration();
+    } catch (error) {
+      this.config = undefined;
+      this.addMessage("status", error instanceof Error ? error.message : String(error), "muted");
+    }
     await vscode.commands.executeCommand("workbench.view.extension.permabot");
     if (!this.chatView && !this.chat) {
       // Fallback for hosts that do not resolve contributed views immediately.
@@ -503,15 +508,38 @@ class Permabot {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         if (EXCLUDED.has(entry.name)) continue;
         const absolute = path.join(dir, entry.name);
+        const relativePath = path.relative(this.root!, absolute).split(path.sep).join("/");
         const stat = fs.lstatSync(absolute);
-        if (stat.isSymbolicLink()) continue;
+        if (stat.isSymbolicLink() || this.isGitIgnored(relativePath, stat.isDirectory())) continue;
         if (stat.isDirectory()) visit(absolute);
-        else if (stat.isFile()) result.push(path.relative(this.root!, absolute).split(path.sep).join("/"));
+        else if (stat.isFile()) result.push(relativePath);
         if (result.length >= 2000) return;
       }
     };
     visit(base);
     return result;
+  }
+
+
+  private isGitIgnored(relativePath: string, isDirectory: boolean): boolean {
+    const ignoreFile = path.join(this.root!, ".gitignore");
+    if (!fs.existsSync(ignoreFile)) return false;
+    const patterns = fs.readFileSync(ignoreFile, "utf8").split(/\r?\n/);
+    let ignored = false;
+    for (let pattern of patterns) {
+      pattern = pattern.trim();
+      if (!pattern || pattern.startsWith("#")) continue;
+      const negate = pattern.startsWith("!");
+      if (negate) pattern = pattern.slice(1);
+      pattern = pattern.replace(/^\//, "").replace(/\/$/, "");
+      const escaped = pattern.replace(/[.+^$()|[\]{}]/g, "\\  private readFile(relative: string): string {")
+        .replace(/\*\*/g, "§§DOUBLESTAR§§").replace(/\*/g, "[^/]*")
+        .replace(/\?/g, "[^/]").replace(/§§DOUBLESTAR§§/g, ".*");
+      const expression = pattern.includes("/") ? new RegExp("^" + escaped + (isDirectory ? "(?:/.*)?$" : "$")) :
+        new RegExp("(?:^|/)" + escaped + (isDirectory ? "(?:/.*)?$" : "$"));
+      if (expression.test(relativePath)) ignored = !negate;
+    }
+    return ignored;
   }
 
   private readFile(relative: string): string {
@@ -658,7 +686,8 @@ class Permabot {
       <script nonce="${nonce}">
       const vscode=acquireVsCodeApi();let state={};
       const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-      function render(s){state=s;document.getElementById("messages").innerHTML=(s.messages||[]).map(m=>'<div class="message '+esc(m.kind)+'">'+esc(m.text)+'</div>').join("");
+      const md=s=>esc(s).replace(/```([\w-]*)\n([\s\S]*?)```/g,'<pre><code>$2</code></pre>').replace(/^### (.+)$/gm,'<h3>$1</h3>').replace(/^## (.+)$/gm,'<h2>$1</h2>').replace(/^# (.+)$/gm,'<h1>$1</h1>').replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\n/g,'<br>');
+      function render(s){state=s;document.getElementById("messages").innerHTML=(s.messages||[]).map(m=>'<div class="message '+esc(m.kind)+'">'+(m.kind==="final"?md(m.text):esc(m.text))+'</div>').join("");
       const pendingChanges=(s.pendingChanges||[]).filter(x=>x.status==="pending");
       document.getElementById("pending").innerHTML=(pendingChanges.length?'<div class="actions"><button data-action="acceptAll">Accept all changes</button><button class="secondary" data-action="rejectAll">Reject all changes</button></div>': '')+[...pendingChanges.map(x=>'<section class="pending"><b>'+esc(x.operation)+' '+esc(x.path)+'</b><pre class="diff">'+esc(x.diff)+'</pre><div class="actions"><button data-action="accept" data-id="'+esc(x.id)+'">Accept</button><button class="secondary" data-action="reject" data-id="'+esc(x.id)+'">Reject</button></div></section>'),...(s.pendingCommands||[]).filter(x=>x.status==="pending").map(x=>'<section class="pending"><b>Pending command</b><pre>'+esc(x.command)+'</pre><div>'+esc(x.explanation||"")+'</div><div class="actions"><button data-action="run" data-id="'+esc(x.id)+'">Run</button><button class="secondary" data-action="rejectCommand" data-id="'+esc(x.id)+'">Reject</button></div></section>')].join("");}
       document.getElementById("send").onclick=()=>{const p=document.getElementById("prompt");if(p.value.trim()){vscode.postMessage({type:"submit",prompt:p.value});p.value="";}};
