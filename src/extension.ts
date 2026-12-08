@@ -207,7 +207,7 @@ class Permabot {
     this.conversation.push(
       { role: "tool", tool_call_id: proposal.toolCallId, content: JSON.stringify({ success: true, path: proposal.path, status: "applied" }) }
     );
-    await this.resumeAgent();
+    if (!this.hasPendingActions()) await this.resumeAgent();
   }
 
   async rejectChange(id: string): Promise<void> {
@@ -218,7 +218,7 @@ class Permabot {
     this.conversation.push(
       { role: "tool", tool_call_id: proposal.toolCallId, content: JSON.stringify({ success: false, rejected: true }) }
     );
-    await this.resumeAgent();
+    if (!this.hasPendingActions()) await this.resumeAgent();
   }
 
   async runCommand(id: string): Promise<void> {
@@ -236,7 +236,7 @@ class Permabot {
       { role: "tool", tool_call_id: proposal.toolCallId, content: JSON.stringify({ ...result, output: run.output }) }
     );
     this.render();
-    await this.resumeAgent();
+    if (!this.hasPendingActions()) await this.resumeAgent();
   }
 
   async rejectCommand(id: string): Promise<void> {
@@ -247,7 +247,22 @@ class Permabot {
     this.conversation.push(
       { role: "tool", tool_call_id: proposal.toolCallId, content: JSON.stringify({ success: false, rejected: true }) }
     );
-    await this.resumeAgent();
+    if (!this.hasPendingActions()) await this.resumeAgent();
+  }
+
+  async acceptAllChanges(): Promise<void> {
+    const ids = this.changes.filter((item) => item.status === "pending").map((item) => item.id);
+    for (const id of ids) await this.acceptChange(id);
+  }
+
+  async rejectAllChanges(): Promise<void> {
+    const ids = this.changes.filter((item) => item.status === "pending").map((item) => item.id);
+    for (const id of ids) await this.rejectChange(id);
+  }
+
+  private hasPendingActions(): boolean {
+    return this.changes.some((item) => item.status === "pending") ||
+      this.commands.some((item) => item.status === "pending");
   }
 
   stopCommand(): void {
@@ -289,11 +304,16 @@ class Permabot {
       const result = await this.chatCompletion(signal);
       if (result.toolCalls.length) {
         this.conversation.push({ role: "assistant", content: result.content || null, tool_calls: result.toolCalls });
+        let hasPending = false;
         for (const call of result.toolCalls) {
           const outcome = await this.handleToolCall(call);
-          if (outcome === "pending") { this.render(); return; }
+          if (outcome === "pending") {
+            hasPending = true;
+            continue;
+          }
           this.conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(outcome) });
         }
+        if (hasPending) { this.render(); return; }
         continue;
       }
       if (result.content) {
@@ -598,6 +618,8 @@ class Permabot {
       else if (message.type === "reject") await this.rejectChange(String(message.id));
       else if (message.type === "run") await this.runCommand(String(message.id));
       else if (message.type === "rejectCommand") await this.rejectCommand(String(message.id));
+      else if (message.type === "acceptAll") await this.acceptAllChanges();
+      else if (message.type === "rejectAll") await this.rejectAllChanges();
       else if (message.type === "cancel") this.requestAbort?.abort();
       else if (message.type === "stop") this.stopCommand();
     } catch (error) { this.addMessage("status", error instanceof Error ? error.message : String(error), "muted"); }
@@ -637,7 +659,8 @@ class Permabot {
       const vscode=acquireVsCodeApi();let state={};
       const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
       function render(s){state=s;document.getElementById("messages").innerHTML=(s.messages||[]).map(m=>'<div class="message '+esc(m.kind)+'">'+esc(m.text)+'</div>').join("");
-      document.getElementById("pending").innerHTML=[...(s.pendingChanges||[]).filter(x=>x.status==="pending").map(x=>'<section class="pending"><b>'+esc(x.operation)+' '+esc(x.path)+'</b><pre class="diff">'+esc(x.diff)+'</pre><div class="actions"><button data-action="accept" data-id="'+esc(x.id)+'">Accept</button><button class="secondary" data-action="reject" data-id="'+esc(x.id)+'">Reject</button></div></section>'),...(s.pendingCommands||[]).filter(x=>x.status==="pending").map(x=>'<section class="pending"><b>Pending command</b><pre>'+esc(x.command)+'</pre><div>'+esc(x.explanation||"")+'</div><div class="actions"><button data-action="run" data-id="'+esc(x.id)+'">Run</button><button class="secondary" data-action="rejectCommand" data-id="'+esc(x.id)+'">Reject</button></div></section>')].join("");}
+      const pendingChanges=(s.pendingChanges||[]).filter(x=>x.status==="pending");
+      document.getElementById("pending").innerHTML=(pendingChanges.length?'<div class="actions"><button data-action="acceptAll">Accept all changes</button><button class="secondary" data-action="rejectAll">Reject all changes</button></div>': '')+[...pendingChanges.map(x=>'<section class="pending"><b>'+esc(x.operation)+' '+esc(x.path)+'</b><pre class="diff">'+esc(x.diff)+'</pre><div class="actions"><button data-action="accept" data-id="'+esc(x.id)+'">Accept</button><button class="secondary" data-action="reject" data-id="'+esc(x.id)+'">Reject</button></div></section>'),...(s.pendingCommands||[]).filter(x=>x.status==="pending").map(x=>'<section class="pending"><b>Pending command</b><pre>'+esc(x.command)+'</pre><div>'+esc(x.explanation||"")+'</div><div class="actions"><button data-action="run" data-id="'+esc(x.id)+'">Run</button><button class="secondary" data-action="rejectCommand" data-id="'+esc(x.id)+'">Reject</button></div></section>')].join("");}
       document.getElementById("send").onclick=()=>{const p=document.getElementById("prompt");if(p.value.trim()){vscode.postMessage({type:"submit",prompt:p.value});p.value="";}};
       document.getElementById("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();document.getElementById("send").click();}});
       document.getElementById("cancel").onclick=()=>vscode.postMessage({type:"cancel"});
