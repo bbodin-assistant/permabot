@@ -144,6 +144,7 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     snapshot = await waitForSnapshot(state => state.terminal.runs?.some(run => run.command === "echo toto" && run.status === "completed"));
     console.log("PERMABOT_AFTER_ECHO", JSON.stringify({requestCount:mock.requestCount,run:snapshot.terminal.runs.find(run=>run.command==="echo toto"),status:snapshot.statusText,messages:snapshot.messages.slice(-8).map(message=>({kind:message.kind,text:message.text.slice(0,200)})),audit:snapshot.audit.slice(-10).map(event=>({action:event.action,details:event.details.slice(0,200),status:event.status}))}));
     snapshot = await waitForSnapshot(state => state.messages?.some(message => message.kind === "final" && /approved command completed/.test(message.text)));
+    assert.equal(snapshot.pendingCommands.some(command => command.status === "pending"), false, "A completed command must not be proposed again when the agent resumes.");
     const echoRun = snapshot.terminal.runs.find(run => run.command === "echo toto");
     assert.match(echoRun.stdout, /toto/);
     assert.equal(echoRun.cwd, fs.realpathSync(workspaceRoot));
