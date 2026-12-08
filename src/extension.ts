@@ -146,9 +146,8 @@ class Permabot {
       await fs.promises.writeFile(tempFile, bytes, { flag: "wx" });
       try {
         await vscode.commands.executeCommand("workbench.extensions.installExtension", vscode.Uri.file(tempFile));
-      } catch (error) {
-        await fs.promises.rm(tempFile, { force: true });
-        throw error;
+      } finally {
+        await fs.promises.rm(tempFile, { force: true }).catch(() => undefined);
       }
       void vscode.window.showInformationMessage(`Permabot v${latestVersion} was passed to VS Code for installation. Reload the window if prompted.`);
     } catch (error) {
