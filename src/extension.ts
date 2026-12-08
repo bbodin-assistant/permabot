@@ -833,7 +833,7 @@ class Permabot {
           if (typeof thinking === "string" && thinking) { thinkingText += thinking; this.updateStreamingThinking(thinking); }
           if (typeof delta.content === "string" && delta.content) {
             content += delta.content;
-            if (this.textToolMode && content.includes("<permabot_tool>")) { if (this.streamingMessage) { this.messages = this.messages.filter(message => message !== this.streamingMessage); this.streamingMessage = undefined; } }
+            if (content.includes("<permabot_tool>")) { if (this.streamingMessage) { this.messages = this.messages.filter(message => message !== this.streamingMessage); this.streamingMessage = undefined; } }
             else this.updateStreamingFinal(content);
           }
           for (const part of delta.tool_calls ?? []) {
@@ -860,7 +860,7 @@ class Permabot {
     this.recordAudit("Model", "Response stream completed", JSON.stringify({elapsedMs:Date.now()-Date.parse(requestStartedAt),reasoningBytes:Buffer.byteLength(thinkingText,"utf8"),answerBytes:Buffer.byteLength(content,"utf8"),toolCalls:calls.size}));
     if (this.streamingThinkingMessage) this.streamingThinkingMessage.completedAt = new Date().toISOString();
     else this.addMessage("status", "The model server did not return a separate reasoning field for this response.", "muted");
-    if (this.textToolMode) {
+    if (this.textToolMode || content.includes("<permabot_tool>")) {
       const parsed = parseTextToolCalls(content);
       if (parsed.protocolError) return { content: parsed.content, rawContent: content, toolCalls: [], protocolError: parsed.protocolError };
       if (parsed.toolCalls.length) { content = parsed.content; this.updateStreamingFinal(content); }
