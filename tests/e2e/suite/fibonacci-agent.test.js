@@ -140,6 +140,11 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     assert.ok(snapshot.audit.some(event => event.action === "Process spawned" && /echo toto/.test(event.details)));
     assert.ok(snapshot.audit.some(event => event.action === "Process finished" && /"exitCode":0/.test(event.details)));
 
+    await vscode.commands.executeCommand("permabot.testing.reloadSessions");
+    const afterReload = await vscode.commands.executeCommand("permabot.testing.getSnapshot");
+    assert.equal(afterReload.activeSessionId, sessionId);
+    assert.ok(afterReload.messages.some(message => /Who are you/.test(message.text)), "The active transcript must be restored from persisted workspace state.");
+
     await vscode.commands.executeCommand("permabot.testing.switchSession", originalSessionId);
     const restored = await vscode.commands.executeCommand("permabot.testing.getSnapshot");
     assert.equal(restored.activeSessionId, originalSessionId);
