@@ -406,7 +406,7 @@ class Permabot {
     this.runs.push(run);
     this.showTerminal();
     this.render();
-    this.setStatus("Running command: " + proposal.command);
+    this.setStatus("Starting command: " + proposal.command);
     const result = await this.executeCommand(proposal.command, cwd, run);
     this.recordAudit("Command","Process finished",JSON.stringify({command:proposal.command,cwd,exitCode:result.exitCode,stdout:run.stdout,stderr:run.stderr,startedAt:run.startedAt,completedAt:run.completedAt}),result.status);
     this.setStatus("Command " + result.status + ": " + proposal.command);
