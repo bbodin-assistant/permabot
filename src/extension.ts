@@ -396,13 +396,13 @@ class Permabot {
     const cwd = this.workspaceFiles().resolveWorkspacePath(proposal.cwd || ".", true);
     proposal.status = "running";
     this.recordAudit("Command","Command approved",JSON.stringify({command:proposal.command,cwd}),"approved");
-    const run: TerminalRun = { command: proposal.command, output: "", exitCode: null, status: "running" };
+    const run: TerminalRun = { command: proposal.command, output: "", stdout: "", stderr: "", cwd, startedAt: new Date().toISOString(), exitCode: null, status: "running" };
     this.runs.push(run);
     this.showTerminal();
     this.render();
     this.setStatus("Running command: " + proposal.command);
     const result = await this.executeCommand(proposal.command, cwd, run);
-    this.recordAudit("Command","Process finished",JSON.stringify({command:proposal.command,cwd,exitCode:result.exitCode,output:run.output}),result.status);
+    this.recordAudit("Command","Process finished",JSON.stringify({command:proposal.command,cwd,exitCode:result.exitCode,stdout:run.stdout,stderr:run.stderr,startedAt:run.startedAt,completedAt:run.completedAt}),result.status);
     this.setStatus("Command " + result.status + ": " + proposal.command);
     proposal.status = result.status;
     if (proposal.toolCallId.startsWith("manual:")) {
@@ -781,7 +781,7 @@ class Permabot {
     catch { return { error: "Tool arguments were not valid JSON." }; }
     try {
       switch (call.function.name) {
-        case "list_files": { const p=String(args.path??"."); this.setStatus("Listing directory: "+p); const files=this.workspaceFiles().listFiles(p); this.recordAudit("Workspace","Directory listing",p+" — "+files.length+" files"); return { files }; }
+        case "list_files": { const p=String(args.path??"."); this.setStatus("Listing directory: "+p); const files=this.workspaceFiles().listFiles(p); this.recordAudit("Workspace","Directory listing",JSON.stringify({path:p,count:files.length,entries:files.slice(0,100),truncated:files.length>100})); return { files }; }
         case "read_file": { const p=String(args.path??""); this.setStatus("Reading file: "+p); const content=this.workspaceFiles().readFile(p); this.recordAudit("Workspace","File read",p+" — "+Buffer.byteLength(content,"utf8")+" bytes"); return { content }; }
         case "search_files": { const q=String(args.query??""); this.setStatus("Searching workspace: "+q); const matches=this.workspaceFiles().searchFiles(q); this.recordAudit("Workspace","File search",JSON.stringify({query:q,matchCount:matches.length})); return { matches }; }
         case "propose_file_change": {
@@ -836,6 +836,7 @@ class Permabot {
         settled = true;
         run.status = status;
         run.exitCode = code;
+        run.completedAt = new Date().toISOString();
         this.activeProcess = undefined;
         this.render();
         resolve({ status, exitCode: code });
@@ -845,8 +846,8 @@ class Permabot {
         this.activeProcess = child;
         this.recordAudit("Command","Process spawned",JSON.stringify({command,cwd}),"running");
         this.cancelRequested = false;
-        child.stdout.on("data", (chunk: Buffer) => { run.output += chunk.toString(); this.renderTerminal(); });
-        child.stderr.on("data", (chunk: Buffer) => { run.output += chunk.toString(); this.renderTerminal(); });
+        child.stdout.on("data", (chunk: Buffer) => { const value=chunk.toString(); run.stdout=(run.stdout??"")+value; run.output += value; this.renderTerminal(); });
+        child.stderr.on("data", (chunk: Buffer) => { const value=chunk.toString(); run.stderr=(run.stderr??"")+value; run.output += value; this.renderTerminal(); });
         child.on("error", (error) => { run.output += error.message; finish("failed", null); });
         child.on("close", (code, signal) => {
           if (this.cancelRequested) finish("cancelled", code);
@@ -873,7 +874,7 @@ class Permabot {
     try {
       if (message.type === "ready") { this.render(); return; }
       if (message.type === "newSession") { this.createSession(); this.render(); return; }
-      if (message.type === "switchSession") { const selected=this.sessions.find(x=>x.id===String(message.id)); if(selected)this.loadSession(selected); this.render(); return; }
+      if (message.type === "switchSession") { if(this.busy){this.addMessage("status","Cannot switch sessions while a request or command is active.","muted");return;} const selected=this.sessions.find(x=>x.id===String(message.id)); if(selected)this.loadSession(selected); this.render(); return; }
       if (message.type === "renameSession") { const active=this.sessions.find(x=>x.id===this.activeSessionId); if(active&&String(message.title||"").trim())active.title=String(message.title).trim().slice(0,80); this.persistSessions(); this.render(); return; }
       if (message.type === "deleteSession") { if(this.sessions.length>1){this.sessions=this.sessions.filter(x=>x.id!==this.activeSessionId);this.loadSession(this.sessions[0]);}else this.createSession();this.persistSessions();this.render();return; }
       if (message.type === "submit") await this.submitPrompt(String(message.prompt ?? ""));
