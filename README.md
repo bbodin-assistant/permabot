@@ -13,7 +13,7 @@ npm run compile
 
 Open this repository in VS Code. Permabot automatically reveals its Activity Bar view on startup by default (`permabot.autoOpen`). Disable that setting if you prefer to open it manually.
 
-Use the **…** action in the Permabot view title and choose **Settings** to create or edit `.permabot/config.json` in a visual form with a live JSON preview. The Command Palette also exposes **Permabot: Settings**. You can alternatively create the file with **Permabot: Create Configuration**:
+Use the **…** action in the Permabot view title to open the actions menu, then choose **Settings** or **Check for Updates**. Settings creates or edits `.permabot/config.json` in a visual form with a live JSON preview. You can alternatively create the file with **Permabot: Create Configuration**:
 
 ```json
 {
@@ -43,7 +43,7 @@ The test verifies streamed reasoning/final output, approval-gated file creation,
 
 ## Current prototype
 
-The first prototype implements the core chat/agent path, OpenAI-compatible SSE streaming, workspace read tools, whole-file change proposals, stale-file checks, command approval, and a dedicated terminal webview. See [SPEC.md](SPEC.md) for the MVP contract.
+At the beginning of the first conversation, Permabot runs a self-check. It reports the OS, workspace path, availability of common local commands (`ls`, `rg`, `git`, `node`, `npm`, `python`, `python3`), the models returned by the server, and whether its chat/streaming and API tool-calling probe succeeds. If the server rejects API tools, Permabot switches to its local text-command protocol.\n\nThe first prototype implements the core chat/agent path, OpenAI-compatible SSE streaming, workspace read tools, whole-file change proposals, stale-file checks, command approval, and a dedicated terminal webview. See [SPEC.md](SPEC.md) for the MVP contract.
 
 
 ## Updates without the Marketplace
