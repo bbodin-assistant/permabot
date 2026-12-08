@@ -424,9 +424,7 @@ class Permabot {
     if (!proposal) throw new Error("Pending command was not found.");
     proposal.status = "rejected";
     this.render();
-    this.conversation.push(
-      { role: "tool", tool_call_id: proposal.toolCallId, content: JSON.stringify({ success: false, rejected: true }) }
-    );
+    this.appendToolResult(proposal.toolCallId, { success: false, rejected: true });
     if (!this.hasPendingActions()) await this.resumeAgent();
   }
 
