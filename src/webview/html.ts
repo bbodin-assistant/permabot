@@ -44,7 +44,7 @@ export function createChatHtml(): string {
       <main id="conversation"><div id="messages"></div><div id="pending"></div></main>
       <footer id="composer"><textarea id="prompt" placeholder="Ask Permabot to work in this workspace…" aria-label="Prompt"></textarea><div id="composerActions"><button id="send">Send</button><button class="secondary" id="cancel">Cancel</button></div></footer>
       <script nonce="${nonce}">
-      const vscode=acquireVsCodeApi();let state={};
+      const vscode=acquireVsCodeApi();let state={};vscode.postMessage({type:"ready"});
       const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
       const md=s=>esc(s).replace(/\x60\x60\x60([\w-]*)\n([\s\S]*?)\x60\x60\x60/g,'<pre><code>$2</code></pre>').replace(/^### (.+)$/gm,'<h3>$1</h3>').replace(/^## (.+)$/gm,'<h2>$1</h2>').replace(/^# (.+)$/gm,'<h1>$1</h1>').replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/\x60([^\x60]+)\x60/g,'<code>$1</code>').replace(/\n/g,'<br>');
       function render(s){state=s;document.getElementById("status").textContent=s.statusText||"Ready";document.getElementById("messages").innerHTML=(s.messages||[]).map(m=>m.kind==="thinking" ? '<details class="thinking"><summary>Model notes — click to expand</summary><div class="thinking-body">'+esc(m.text)+'</div></details>' : '<div class="message '+(m.kind==="status"?'statusMessage':esc(m.kind))+'">'+(m.kind==="final"?md(m.text):esc(m.text))+'</div>').join("");
