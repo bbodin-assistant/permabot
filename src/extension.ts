@@ -43,6 +43,7 @@ let runtime: Permabot | undefined;
 export function activate(context: vscode.ExtensionContext): void {
   runtime = new Permabot(context);
   context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider("permabot.chatView", runtime!),
     vscode.commands.registerCommand("permabot.openChat", () => runtime!.openChat()),
     vscode.commands.registerCommand("permabot.openConfiguration", () => runtime!.openConfiguration()),
     vscode.commands.registerCommand("permabot.createConfiguration", () => runtime!.createConfiguration())
@@ -68,6 +69,7 @@ export function deactivate(): void {
 
 class Permabot {
   private chat?: vscode.WebviewPanel;
+  private chatView?: vscode.WebviewView;
   private terminal?: vscode.WebviewPanel;
   private config?: Config;
   private root?: string;
@@ -86,7 +88,9 @@ class Permabot {
 
   async openChat(): Promise<void> {
     this.loadConfiguration();
-    if (!this.chat) {
+    await vscode.commands.executeCommand("workbench.view.extension.permabot");
+    if (!this.chatView && !this.chat) {
+      // Fallback for hosts that do not resolve contributed views immediately.
       this.chat = vscode.window.createWebviewPanel(
         "permabot.chat", "Permabot", vscode.ViewColumn.One,
         { enableScripts: true, retainContextWhenHidden: true }
@@ -94,9 +98,17 @@ class Permabot {
       this.chat.webview.html = this.chatHtml();
       this.chat.webview.onDidReceiveMessage((message) => this.onChatMessage(message));
       this.chat.onDidDispose(() => { this.chat = undefined; });
-    } else {
+    } else if (this.chat) {
       this.chat.reveal(vscode.ViewColumn.One);
     }
+    this.render();
+  }
+
+  resolveWebviewView(view: vscode.WebviewView): void {
+    this.chatView = view;
+    view.webview.options = { enableScripts: true };
+    view.webview.html = this.chatHtml();
+    view.webview.onDidReceiveMessage((message) => this.onChatMessage(message));
     this.render();
   }
 
@@ -140,7 +152,7 @@ class Permabot {
   async submitPrompt(prompt: string): Promise<void> {
     if (typeof prompt !== "string" || !prompt.trim()) throw new Error("Prompt must not be empty.");
     if (this.busy) throw new Error("A Permabot request is already running.");
-    if (!this.chat) await this.openChat();
+    if (!this.chat && !this.chatView) await this.openChat();
     if (!this.config || !this.root) throw new Error("Permabot configuration is not available.");
     this.busy = true;
     this.streamingMessage = undefined;
@@ -592,6 +604,7 @@ class Permabot {
   }
 
   private render(): void {
+    if (this.chatView) void this.chatView.webview.postMessage({ type: "state", state: this.snapshot() });
     if (this.chat) void this.chat.webview.postMessage({ type: "state", state: this.snapshot() });
     this.renderTerminal();
   }
