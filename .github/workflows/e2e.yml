@@ -32,6 +32,9 @@ jobs:
       - name: Compile extension
         run: npm run compile
 
+      - name: Test update version comparison
+        run: npm run test:update
+
       - name: Validate VSIX packaging
         run: npx vsce package --out /tmp/permabot-ci.vsix
 
