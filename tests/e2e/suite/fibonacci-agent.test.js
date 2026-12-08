@@ -104,6 +104,17 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     assert.equal(mock.requests[0].model, "mock-coder");
     assert.equal(mock.requests[0].reasoning_effort, "high", "Reasoning effort must be sent only after model-show confirms support.");
     assert.equal(mock.requests[0].stream, true);
+    const requestBlocks = snapshot.messages.filter(message => message.kind === "request");
+    assert.equal(requestBlocks.length, 3, "Each model request must have a visible expandable request record.");
+    const displayedRequest = JSON.parse(requestBlocks[0].text);
+    const sentBody = JSON.parse(displayedRequest.body);
+    assert.equal(displayedRequest.endpoint, mock.baseUrl + "/chat/completions");
+    assert.equal(sentBody.model, mock.requests[0].model);
+    assert.deepEqual(sentBody.messages, mock.requests[0].messages, "Inspectable request must match the exact messages sent to the server.");
+    assert.equal(requestBlocks[0].text.includes("Bearer [REDACTED]"), true, "Authorization must be redacted in the request inspector.");
+    const thinkingMessages = snapshot.messages.filter(message => message.kind === "thinking");
+    assert.ok(thinkingMessages.length >= 1);
+    assert.equal(thinkingMessages[thinkingMessages.length - 1].expanded, false, "Thinking should auto-collapse once final output starts.");
     assert.match(
       mock.requests[0].messages.map((message) => message.content || "").join("\n"),
       /first 10 Fibonacci numbers/
@@ -166,6 +177,25 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     const resumed = await vscode.commands.executeCommand("permabot.testing.getSnapshot");
     assert.equal(resumed.activeSessionId, sessionId);
     assert.ok(resumed.messages.some(message => /Who are you/.test(message.text)));
+  });
+  test("repairs malformed text-tool output once and never executes an invalid payload", async function () {
+    const filePath = path.join(workspaceRoot, "recovered.txt");
+    assert.equal(fs.existsSync(filePath), false);
+    await vscode.commands.executeCommand("permabot.testing.submitPrompt", "Create a file named recovered.txt containing recovered.");
+    const snapshot = await waitForSnapshot(state => state.pendingChanges?.some(change => change.path === "recovered.txt" && change.status === "pending"));
+    assert.equal(fs.existsSync(filePath), false, "No file may be written before explicit approval.");
+    assert.ok(snapshot.audit.some(event => event.action === "Malformed tool protocol rejected" && event.status === "blocked"));
+    assert.ok(snapshot.audit.some(event => event.action === "Format-repair retry requested" && event.status === "retry"));
+    assert.ok(snapshot.messages.some(message => message.kind === "status" && /asking it once to correct the format/i.test(message.text)));
+    assert.equal(snapshot.messages.some(message => message.text.includes("<permabot_tool>propose_file_change")), false, "Malformed raw tool syntax must not leak into the transcript.");
+    assert.match(snapshot.messages.filter(message => message.kind === "request").at(-1).text, /FORMAT VALIDATION FAILED/);
+    const proposal = snapshot.pendingChanges.find(change => change.path === "recovered.txt");
+    await vscode.commands.executeCommand("permabot.testing.acceptChange", proposal.id);
+    await waitForCondition(() => fs.existsSync(filePath), "Approved repaired file proposal was not applied.");
+    assert.equal(fs.readFileSync(filePath, "utf8"), "recovered\\n");
+    const completed = await waitForSnapshot(state => state.messages?.some(message => message.kind === "final" && /Created recovered.txt/.test(message.text)));
+    assert.equal(mock.requestCount, 10, "Malformed response should trigger exactly one repair request and one post-approval continuation.");
+    assert.ok(completed.messages.some(message => message.kind === "request" && /FORMAT VALIDATION FAILED/.test(message.text)));
   });
 });
 
