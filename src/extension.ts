@@ -532,7 +532,7 @@ class Permabot {
       const negate = pattern.startsWith("!");
       if (negate) pattern = pattern.slice(1);
       pattern = pattern.replace(/^\//, "").replace(/\/$/, "");
-      const escaped = pattern.replace(/[.+^$()|[\]{}]/g, "\\  private readFile(relative: string): string {")
+      const escaped = pattern.replace(/[.*+?^$()|[\]{}]/g, (character) => "\\" + character)
         .replace(/\*\*/g, "§§DOUBLESTAR§§").replace(/\*/g, "[^/]*")
         .replace(/\?/g, "[^/]").replace(/§§DOUBLESTAR§§/g, ".*");
       const expression = pattern.includes("/") ? new RegExp("^" + escaped + (isDirectory ? "(?:/.*)?$" : "$")) :
