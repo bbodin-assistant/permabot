@@ -833,7 +833,8 @@ class Permabot {
           if (typeof thinking === "string" && thinking) { thinkingText += thinking; this.updateStreamingThinking(thinking); }
           if (typeof delta.content === "string" && delta.content) {
             content += delta.content;
-            this.updateStreamingFinal(content);
+            if (this.textToolMode && content.includes("<permabot_tool>")) { if (this.streamingMessage) { this.messages = this.messages.filter(message => message !== this.streamingMessage); this.streamingMessage = undefined; } }
+            else this.updateStreamingFinal(content);
           }
           for (const part of delta.tool_calls ?? []) {
             const index = Number(part.index ?? 0);
@@ -857,7 +858,7 @@ class Permabot {
       signal.removeEventListener("abort", abort);
     }
     this.recordAudit("Model", "Response stream completed", JSON.stringify({elapsedMs:Date.now()-Date.parse(requestStartedAt),reasoningBytes:Buffer.byteLength(thinkingText,"utf8"),answerBytes:Buffer.byteLength(content,"utf8"),toolCalls:calls.size}));
-    if (this.streamingThinkingMessage) { this.streamingThinkingMessage.completedAt = new Date().toISOString(); this.streamingThinkingMessage = undefined; }
+    if (this.streamingThinkingMessage) this.streamingThinkingMessage.completedAt = new Date().toISOString();
     else this.addMessage("status", "The model server did not return a separate reasoning field for this response.", "muted");
     if (this.textToolMode) {
       const parsed = parseTextToolCalls(content);
@@ -1010,7 +1011,7 @@ class Permabot {
   }
 
   private updateStreamingThinking(delta: string): void {
-    if (!this.streamingThinkingMessage) {
+    if (!this.streamingThinkingMessage || this.streamingThinkingMessage.completedAt) {
       this.streamingThinkingMessage = { id: crypto.randomUUID(), timestamp: new Date().toISOString(), kind: "thinking", presentation: "muted", text: delta, expanded: true };
       this.messages.push(this.streamingThinkingMessage);
     } else this.streamingThinkingMessage.text += delta;
@@ -1018,7 +1019,7 @@ class Permabot {
   }
 
   private updateStreamingFinal(text: string): void {
-    if (this.streamingThinkingMessage) this.streamingThinkingMessage.expanded = false;
+    if (this.streamingThinkingMessage) { this.streamingThinkingMessage.expanded = false; this.streamingThinkingMessage = undefined; }
     if (!this.streamingMessage) {
       this.streamingMessage = { id: crypto.randomUUID(), timestamp: new Date().toISOString(), kind: "final", presentation: "normal", text };
       this.messages.push(this.streamingMessage);
