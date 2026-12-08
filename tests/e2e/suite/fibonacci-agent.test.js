@@ -124,6 +124,12 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     assert.ok(snapshot.audit.some(event => event.action === "Irrelevant tool calls blocked"), "The irrelevant list_files call must be blocked and audited.");
     assert.equal(snapshot.audit.some(event => event.category === "Workspace" && event.action === "Directory listing"), false, "Identity questions must not inspect the workspace.");
     assert.equal(mock.requests[3].reasoning_effort, "high");
+    assert.equal(mock.requests[4].reasoning_effort, "high");
+
+    await vscode.commands.executeCommand("permabot.testing.submitPrompt", "Who are you?");
+    snapshot = await waitForSnapshot(state => state.messages?.filter(message => message.kind === "final" && /I am Permabot/.test(message.text)).length >= 2);
+    assert.ok(snapshot.audit.some(event => event.action === "Tool-like assistant text suppressed"), "Malformed permabot_tool text must not be shown or treated as a tool call.");
+    assert.equal(snapshot.audit.some(event => event.category === "Workspace" && event.action === "Directory listing"), false);
 
     await vscode.commands.executeCommand("permabot.testing.submitPrompt", 'Please execute "echo toto"');
     snapshot = await waitForSnapshot(state => state.pendingCommands?.some(command => command.command === "echo toto" && command.status === "pending"));
