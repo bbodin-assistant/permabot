@@ -2,7 +2,7 @@
   "name": "permabot",
   "displayName": "Permabot",
   "description": "A local-first, approval-based coding agent for VS Code.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "bbodin-assistant",
   "license": "UNLICENSED",
   "engines": {
