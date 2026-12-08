@@ -26,7 +26,12 @@ type PendingCommand = {
   toolCallId: string; toolName: string; toolArguments: string;
 };
 type TerminalRun = { command: string; output: string; exitCode: number | null; status: "running" | "completed" | "failed" | "cancelled" };
-type Snapshot = { messages: Message[]; pendingChanges: Change[]; pendingCommands: PendingCommand[]; terminal: { visible: boolean; viewId: "permabot.terminal"; runs: TerminalRun[] } };
+type Snapshot = {
+  messages: Message[];
+  pendingChanges: Array<Pick<Change, "id" | "path" | "operation" | "diff" | "status">>;
+  pendingCommands: Array<Pick<PendingCommand, "id" | "command" | "status">>;
+  terminal: { visible: boolean; viewId: "permabot.terminal"; runs: TerminalRun[] };
+};
 type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 
 const MAX_FILE_BYTES = 512 * 1024;
