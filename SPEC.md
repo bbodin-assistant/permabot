@@ -21,6 +21,7 @@ Permabot is a VS Code coding assistant backed by a user-configured OpenAI-compat
 - Provide a Permabot Activity Bar/sidebar chat view and a standalone chat fallback.
 - Keep the prompt composer visible at the bottom while the transcript scrolls independently.
 - Provide a live, continuously updated status line (for example: Ready, Running self-check, Sending request, Waiting for model server, Receiving response, Reading file, Listing directory, Waiting for approval, Running command, Completed, Failed, Cancelled).
+- Render exactly one timestamp per transcript entry. The renderer owns the timestamp; message text must not duplicate it.
 - The More Actions control is rendered as `...`; its menu opens anchored directly below the control, not centered on screen.
 - Switching tabs or hiding/revealing the view must preserve the active session and its transcript.
 - Enter sends; Shift+Enter inserts a newline. Prevent duplicate active submissions and support cancellation.
@@ -55,11 +56,11 @@ Display timestamps for sent and received messages. Tool activity entries must al
 - Before using a configured model, query `GET /v1/models` and verify the selected model ID.
 - Populate the Settings model selector from the server's live `/v1/models` response.
 - On model selection, call `POST /api/show` where available, then fall back to `GET /v1/models/{id}`.
-- Display returned model information and the endpoint used in Settings.
+- Display concise selected-model facts and the endpoint used in Settings: reasoning support, context-window/token limit when provided, and metadata source. Keep verbose raw model-show payloads out of the chat transcript.
 - Determine reasoning support only from explicit metadata: `reasoning`/`thinking` capabilities, a supported `reasoning_effort` parameter, or an explicit boolean capability flag. Never infer support from model names.
 - Enable reasoning-effort selection only when support is explicitly advertised; otherwise disable it and explain why.
 - Inspect the selected model before the first chat request after startup or a model change. Send `reasoning_effort` only when model support is confirmed and the server has not rejected the parameter.
-- Audit model-list and model-detail requests/responses without logging credentials.
+- Audit model-list and model-detail requests/responses without logging credentials. Keep this detailed diagnostic data in structured audit records rather than emitting full payloads as chat messages.
 
 ## 5. Streaming, request transparency, and validation
 
@@ -72,6 +73,8 @@ Display timestamps for sent and received messages. Tool activity entries must al
 - If the text tool protocol is malformed, suppress the raw marker, record the validation failure, and perform at most one bounded format-correction retry with explicit feedback. If the retry is invalid, stop and state that no action was taken.
 - For schema-invalid native or text tool arguments, return a structured validation error to the model for correction; never execute the invalid call.
 - Record validation failures, retry attempts, and outcomes in the visible audit trail.
+- Present the startup self-check as one concise chat message, not one chat message per internal probe. Keep per-probe subprocess and HTTP evidence in the structured audit record. Summarize OS/workspace/Node, available local tools, configured model, reasoning support, context-window size when known, and chat/SSE/tool compatibility.
+- Never dump the complete `/api/show` response into the chat transcript. The chat summary must surface important model capabilities, especially reasoning support and context-window/token size when available.
 
 ## 6. Thinking and reasoning effort
 
@@ -259,6 +262,10 @@ Never store or log API key values. Validate settings and report unsupported serv
 14. Every LLM request is inspectable through a timestamped expandable transcript block containing the exact request JSON body with credentials redacted.
 15. Malformed tool payloads are validated and rejected before dispatch, followed by at most one corrective retry; invalid tool arguments are schema-checked before any workspace action.
 16. The specification remains the source of truth for all transparency and safety behaviours.
+17. The startup self-check appears as exactly one concise chat entry; detailed individual probes remain in the structured audit only.
+18. System/audit messages show one timestamp, not a timestamp embedded in the text plus a renderer timestamp.
+19. Verbose model-show JSON is not emitted into chat; reasoning capability and context token size are summarized when available.
+20. The Base URL field is initialized from effective configuration, has an adjacent Refresh control, and refreshes the model list from the current unsaved value while ignoring stale responses.
 13. All previous Permabot requirements remain: safe workspace boundaries, diff previews, stale-file protection, explicit approvals, terminal streaming, cancellation, self-check, update checker, and tool-less server fallback.
 14. This specification is the contract: implementation and tests must be updated whenever requirements change.
 

@@ -86,6 +86,12 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     assert.equal(snapshot.terminal.visible, true, "The separate Permabot Terminal area must be visible.");
     assert.equal(snapshot.terminal.viewId, "permabot.terminal", "Command output must be hosted separately from chat.");
     assert.equal(mock.requestCount, 3, "Expected file proposal, command proposal, and final-answer turns.");
+    const selfCheckMessages = snapshot.messages.filter(message => message.kind === "status" && message.text.startsWith("Permabot self-check"));
+    assert.equal(selfCheckMessages.length, 1, "The startup self-check should be a single concise chat message.");
+    assert.match(selfCheckMessages[0].text, /reasoning: supported/);
+    assert.match(selfCheckMessages[0].text, /32,768 tokens/);
+    assert.equal(snapshot.messages.some(message => message.text.startsWith("Model server:")), false, "Verbose model-show output must stay out of the chat transcript.");
+    assert.equal(snapshot.messages.some(message => message.text.startsWith("[")), false, "Audit messages must not embed a second timestamp.");
 
     assert.ok(
       snapshot.messages?.some((message) =>

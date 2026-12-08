@@ -2,7 +2,7 @@
   "name": "permabot",
   "displayName": "Permabot",
   "description": "A local-first, approval-based coding agent for VS Code.",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "publisher": "bbodin-assistant",
   "license": "UNLICENSED",
   "engines": {
@@ -122,7 +122,7 @@
     "vscode:prepublish": "npm run compile",
     "test:e2e": "npm --prefix tests/e2e test",
     "package": "npm run compile && vsce package",
-    "test:update": "npm run compile && node --test tests/update-check.test.js tests/tool-support.test.js tests/text-tool-protocol.test.js"
+    "test:update": "npm run compile && node --test tests/update-check.test.js tests/tool-support.test.js tests/text-tool-protocol.test.js tests/settings-ui.test.js"
   },
   "devDependencies": {
     "@types/node": "^20.14.10",
