@@ -2,8 +2,10 @@ name: Release Permabot VSIX
 
 on:
   push:
-    tags:
-      - "v*"
+    branches:
+      - main
+    paths:
+      - "package.json"
   workflow_dispatch:
 
 permissions:
