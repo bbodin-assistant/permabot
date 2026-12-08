@@ -87,7 +87,7 @@ class Permabot {
   private audit: any[] = [];
 
   constructor(private readonly context: vscode.ExtensionContext) {
-    const saved = context.globalState.get<any>("permabot.sessions.v1");
+    const saved = context.workspaceState.get<any>("permabot.sessions.v1");
     if (saved && Array.isArray(saved.sessions) && saved.sessions.length) {
       this.sessions = saved.sessions;
       const active = this.sessions.find(item => item.id === saved.activeSessionId) ?? this.sessions[0];
@@ -119,7 +119,7 @@ class Permabot {
     if (!this.activeSessionId) return;
     const session = this.sessions.find(item => item.id === this.activeSessionId);
     if (session) Object.assign(session, { updatedAt: new Date().toISOString(), messages: this.messages, conversation: this.conversation, changes: this.changes, commands: this.commands, runs: this.runs, audit: this.audit });
-    void this.context.globalState.update("permabot.sessions.v1", { version: 1, activeSessionId: this.activeSessionId, sessions: this.sessions });
+    void this.context.workspaceState.update("permabot.sessions.v1", { version: 1, activeSessionId: this.activeSessionId, sessions: this.sessions });
   }
 
   private recordAudit(category: string, action: string, details: string, status = "completed"): void {
