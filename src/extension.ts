@@ -46,7 +46,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.registerWebviewViewProvider("permabot.chatView", runtime!),
     vscode.commands.registerCommand("permabot.openChat", () => runtime!.openChat()),
     vscode.commands.registerCommand("permabot.openConfiguration", () => runtime!.openConfiguration()),
-    vscode.commands.registerCommand("permabot.createConfiguration", () => runtime!.createConfiguration())
+    vscode.commands.registerCommand("permabot.createConfiguration", () => runtime!.createConfiguration()),
+    vscode.commands.registerCommand("permabot.stopCommand", () => runtime!.stopCommand())
   );
 
   // These commands are deliberately available only in the extension host test/development mode.
@@ -82,6 +83,7 @@ class Permabot {
   private streamingMessage?: Message;
   private requestAbort?: AbortController;
   private activeProcess?: ChildProcessWithoutNullStreams;
+  private cancelRequested = false;
   private readonly output = vscode.window.createOutputChannel("Permabot");
 
   constructor(private readonly context: vscode.ExtensionContext) {}
@@ -246,6 +248,13 @@ class Permabot {
       { role: "tool", tool_call_id: proposal.toolCallId, content: JSON.stringify({ success: false, rejected: true }) }
     );
     await this.resumeAgent();
+  }
+
+  stopCommand(): void {
+    if (this.activeProcess) {
+      this.cancelRequested = true;
+      this.activeProcess.kill();
+    }
   }
 
   dispose(): void {
@@ -542,10 +551,10 @@ class Permabot {
 
   private hash(value: string): string { return crypto.createHash("sha256").update(value, "utf8").digest("hex"); }
 
-  private async executeCommand(command: string, cwd: string, run: TerminalRun): Promise<{ status: "completed" | "failed"; exitCode: number | null }> {
+  private async executeCommand(command: string, cwd: string, run: TerminalRun): Promise<{ status: "completed" | "failed" | "cancelled"; exitCode: number | null }> {
     return await new Promise((resolve) => {
       let settled = false;
-      const finish = (status: "completed" | "failed", code: number | null) => {
+      const finish = (status: "completed" | "failed" | "cancelled", code: number | null) => {
         if (settled) return;
         settled = true;
         run.status = status;
@@ -557,11 +566,13 @@ class Permabot {
       try {
         const child = spawn(command, { cwd, shell: true, windowsHide: true });
         this.activeProcess = child;
+        this.cancelRequested = false;
         child.stdout.on("data", (chunk: Buffer) => { run.output += chunk.toString(); this.renderTerminal(); });
         child.stderr.on("data", (chunk: Buffer) => { run.output += chunk.toString(); this.renderTerminal(); });
         child.on("error", (error) => { run.output += error.message; finish("failed", null); });
         child.on("close", (code, signal) => {
-          if (signal) finish("failed", code);
+          if (this.cancelRequested) finish("cancelled", code);
+          else if (signal) finish("failed", code);
           else finish(code === 0 ? "completed" : "failed", code);
         });
       } catch (error) { run.output += String(error); finish("failed", null); }
@@ -572,6 +583,9 @@ class Permabot {
     if (!this.terminal) {
       this.terminal = vscode.window.createWebviewPanel("permabot.terminal", "Permabot Terminal", vscode.ViewColumn.Beside, { enableScripts: true, retainContextWhenHidden: true });
       this.terminal.webview.html = this.terminalHtml();
+      this.terminal.webview.onDidReceiveMessage((message) => {
+        if (message.type === "stop") this.stopCommand();
+      });
       this.terminal.onDidDispose(() => { this.terminal = undefined; });
     } else this.terminal.reveal(vscode.ViewColumn.Beside);
     this.renderTerminal();
@@ -585,6 +599,7 @@ class Permabot {
       else if (message.type === "run") await this.runCommand(String(message.id));
       else if (message.type === "rejectCommand") await this.rejectCommand(String(message.id));
       else if (message.type === "cancel") this.requestAbort?.abort();
+      else if (message.type === "stop") this.stopCommand();
     } catch (error) { this.addMessage("status", error instanceof Error ? error.message : String(error), "muted"); }
   }
 
@@ -633,6 +648,6 @@ class Permabot {
 
   private terminalHtml(): string {
     const nonce = crypto.randomBytes(16).toString("hex");
-    return `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';"><style nonce="${nonce}">body{font-family:var(--vscode-editor-font-family);color:var(--vscode-foreground);padding:12px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--vscode-textCodeBlock-background);padding:10px}.status{color:var(--vscode-descriptionForeground)}</style></head><body><h3>Permabot Terminal</h3><div id="runs"></div><script nonce="${nonce}">const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));window.addEventListener("message",e=>{if(e.data.type==="state")document.getElementById("runs").innerHTML=e.data.runs.map(r=>'<h4>'+esc(r.command)+' — '+esc(r.status)+' (exit '+esc(r.exitCode)+')</h4><pre>'+esc(r.output)+'</pre>').join("");});</script></body></html>`;
+    return `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';"><style nonce="${nonce}">body{font-family:var(--vscode-editor-font-family);color:var(--vscode-foreground);padding:12px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--vscode-textCodeBlock-background);padding:10px}.status{color:var(--vscode-descriptionForeground)}</style></head><body><h3>Permabot Terminal</h3><button id="stop">Stop current command</button><div id="runs"></div><script nonce="${nonce}">const vscode=acquireVsCodeApi();document.getElementById("stop").onclick=()=>vscode.postMessage({type:"stop"});const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));window.addEventListener("message",e=>{if(e.data.type==="state")document.getElementById("runs").innerHTML=e.data.runs.map(r=>'<h4>'+esc(r.command)+' — '+esc(r.status)+' (exit '+esc(r.exitCode)+')</h4><pre>'+esc(r.output)+'</pre>').join("");});</script></body></html>`;
   }
 }
