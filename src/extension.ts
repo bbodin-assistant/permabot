@@ -232,7 +232,8 @@ class Permabot {
             typeof value.temperature !== "number" || !Number.isFinite(value.temperature) ||
             value.temperature < 0 || value.temperature > 2 ||
             typeof value.maxTokens !== "number" || !Number.isInteger(value.maxTokens) || value.maxTokens < 1 ||
-            typeof value.requestTimeoutMs !== "number" || !Number.isInteger(value.requestTimeoutMs) || value.requestTimeoutMs < 1000) {
+            typeof value.requestTimeoutMs !== "number" || !Number.isInteger(value.requestTimeoutMs) || value.requestTimeoutMs < 1000 ||
+            !["low", "medium", "high"].includes(value.reasoningEffort ?? "high")) {
           throw new Error("Check the provider, HTTP(S) base URL, model, and numeric settings.");
         }
         fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -501,7 +502,8 @@ class Permabot {
       model: settings.get<string>("model", "your-model-id"),
       temperature: settings.get<number>("temperature", 0.2),
       maxTokens: settings.get<number>("maxTokens", 8192),
-      requestTimeoutMs: settings.get<number>("requestTimeoutMs", 120000)
+      requestTimeoutMs: settings.get<number>("requestTimeoutMs", 120000),
+      reasoningEffort: settings.get<"low" | "medium" | "high">("reasoningEffort", "high")
     });
   }
 
@@ -620,7 +622,8 @@ class Permabot {
         body: JSON.stringify({
           model: this.config.model, messages: [{ role: "system", content: buildSystemPrompt(this.textToolMode) }, ...this.conversation],
           ...(this.textToolMode ? {} : { tools: getToolDefinitions(), tool_choice: "auto" }), stream: true,
-          temperature: this.config.temperature ?? 0.2, max_tokens: this.config.maxTokens ?? 8192
+          temperature: this.config.temperature ?? 0.2, max_tokens: this.config.maxTokens ?? 8192,
+          reasoning_effort: this.config.reasoningEffort ?? "high"
         })
       });
     } catch (error) {
