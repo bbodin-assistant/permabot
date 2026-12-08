@@ -293,7 +293,7 @@ class Permabot {
       <label>Temperature<input id="temperature" type="number" min="0" max="2" step="0.1"></label>
       <label>Maximum tokens<input id="maxTokens" type="number" min="1" step="1"></label>
       <label>Request timeout (ms)<input id="requestTimeoutMs" type="number" min="1000" step="1000"></label>
-      </div><h2>JSON preview</h2><textarea id="json" spellcheck="false" aria-label="Configuration JSON"></textarea>
+      </div><h2>JSON preview</h2><textarea id="json" spellcheck="false" readonly aria-label="Configuration JSON"></textarea>
       <p class="hint">The preview is read-only. Use the fields above to edit the configuration.</p><div id="error" class="error"></div><button id="save">Save configuration</button><button id="cancel" type="button">Close</button>
       <script nonce="${nonce}">const vscode=acquireVsCodeApi();const initial=${initial};const ids=["provider","baseUrl","model","apiKeyEnv","temperature","maxTokens","requestTimeoutMs"];
       for(const id of ids)document.getElementById(id).value=initial[id]??"";
