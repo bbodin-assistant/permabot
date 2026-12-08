@@ -93,6 +93,7 @@ class Permabot {
   private activeSessionId = "";
   private audit: any[] = [];
   private persistPromise: Promise<void> = Promise.resolve();
+  private settingsModelRequestId = 0;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     const saved = context.workspaceState.get<any>("permabot.sessions.v1");
@@ -135,7 +136,7 @@ class Permabot {
   private recordAudit(category: string, action: string, details: string, status = "completed"): void {
     const timestamp = new Date().toISOString();
     this.audit.push({ id: crypto.randomUUID(), timestamp, category, action, details, status });
-    this.addMessage("status", "[" + new Date(timestamp).toLocaleString() + "] " + category + ": " + action + " — " + details + " (" + status + ")", "muted");
+    if (category !== "Self-check" && category !== "Model server") this.addMessage("status", category + ": " + action + " — " + details + " (" + status + ")", "muted");
     this.persistSessions();
   }
 
@@ -276,7 +277,7 @@ class Permabot {
     panel.webview.html = createSettingsHtml(current);
     panel.webview.onDidReceiveMessage(async (message) => {
       if (message.type === "close") { panel.dispose(); return; }
-      if (message.type === "ready" || message.type === "refreshModels") { if (message.config) current = { ...current, ...message.config }; await this.loadModelsForSettings(panel, current); return; }
+      if (message.type === "ready" || message.type === "refreshModels") { if (message.config) current = { ...current, ...message.config }; const requestId = Number.isInteger(message.requestId) ? message.requestId : ++this.settingsModelRequestId; this.settingsModelRequestId = Math.max(this.settingsModelRequestId, requestId); await this.loadModelsForSettings(panel, current, requestId); return; }
       if (message.type === "selectModel" && typeof message.model === "string") { if (message.config) current = { ...current, ...message.config }; current.model = message.model; await this.loadModelDetailsForSettings(panel, current, message.model); return; }
       if (message.type !== "save") return;
       try {
@@ -498,8 +499,21 @@ class Permabot {
     const walk = (v: any): void => { if (!v || typeof v !== "object") return; for (const [k,x] of Object.entries(v)) { if ((k === "capabilities" || k === "supported_parameters" || k === "supportedParameters") && Array.isArray(x)) { for (const item of x) if (typeof item === "string") (k === "capabilities" ? capabilities : parameters).push(item.toLowerCase()); } else if (typeof x === "object") walk(x); } }; walk(details);
     return { details, source: source || "No model detail endpoint available", supportsReasoning: capabilities.some(x => x === "reasoning" || x === "thinking") || parameters.includes("reasoning_effort") || hasFlag(details) };
   }
-  private async loadModelsForSettings(panel: vscode.WebviewPanel, config: Config): Promise<void> { const url=this.apiBaseUrl(config)+"/models"; this.recordAudit("Model server","Settings model-list request",url,"running"); try { const r = await fetch(url, { headers: this.apiHeaders(config), signal: AbortSignal.timeout(10000) }); if (!r.ok) throw new Error("HTTP " + r.status + " " + (await r.text()).slice(0,300)); const p = await r.json() as {data?: Array<{id?:string}>}; const models = Array.isArray(p.data) ? p.data.map(x => x.id).filter((x): x is string => !!x) : []; this.recordAudit("Model server","Settings model-list response",JSON.stringify({url,count:models.length,models})); await panel.webview.postMessage({type:"models",models,selected:config.model}); } catch (error) { this.recordAudit("Model server","Settings model-list failed",String(error),"failed"); await panel.webview.postMessage({type:"modelsError",message:"Could not load /v1/models: " + String(error)}); } }
+  private async loadModelsForSettings(panel: vscode.WebviewPanel, config: Config, requestId: number): Promise<void> { const url=this.apiBaseUrl(config)+"/models"; this.recordAudit("Model server","Settings model-list request",url,"running"); try { const r = await fetch(url, { headers: this.apiHeaders(config), signal: AbortSignal.timeout(10000) }); if (!r.ok) throw new Error("HTTP " + r.status + " " + (await r.text()).slice(0,300)); const p = await r.json() as {data?: Array<{id?:string}>}; const models = Array.isArray(p.data) ? p.data.map(x => x.id).filter((x): x is string => !!x) : []; this.recordAudit("Model server","Settings model-list response",JSON.stringify({url,count:models.length,models})); await panel.webview.postMessage({type:"models",models,selected:config.model,requestId,baseUrl:config.baseUrl}); } catch (error) { this.recordAudit("Model server","Settings model-list failed",String(error),"failed"); await panel.webview.postMessage({type:"modelsError",message:"Could not load /v1/models from " + config.baseUrl + ": " + String(error),requestId}); } }
   private async loadModelDetailsForSettings(panel: vscode.WebviewPanel, config: Config, model: string): Promise<void> { await panel.webview.postMessage({type:"modelDetailsLoading",model}); try { const result = await this.inspectModel(config,model); this.recordAudit("Model server","Settings model-show response",JSON.stringify({model,source:result.source,supportsReasoning:result.supportsReasoning,details:result.details})); await panel.webview.postMessage({type:"modelDetails",model,details:result.details,source:result.source,supportsReasoning:result.supportsReasoning}); } catch(error) { this.recordAudit("Model server","Settings model-show failed",String(error),"failed"); await panel.webview.postMessage({type:"modelDetailsError",model,message:String(error)}); } }
+
+  private findModelTokenLimit(details: any): number | undefined {
+    const keys = new Set(["context_length", "context_window", "max_context_length", "max_model_len", "max_position_embeddings", "num_ctx", "n_ctx", "context_size"]);
+    const visit = (value: any): number | undefined => {
+      if (!value || typeof value !== "object") return undefined;
+      for (const [key, item] of Object.entries(value)) {
+        if (keys.has(key.toLowerCase()) && typeof item === "number" && Number.isFinite(item) && item > 0) return item;
+      }
+      for (const item of Object.values(value)) { const found = visit(item); if (found) return found; }
+      return undefined;
+    };
+    return visit(details);
+  }
 
   private async runSelfCheck(): Promise<void> {
     if (this.selfCheckComplete) return;
@@ -523,16 +537,18 @@ class Permabot {
       { name: "python", command: "python", args: ["--version"] },
       { name: "python3", command: "python3", args: ["--version"] }
     ];
+    const availableCommands: string[] = [];
     for (const check of checks) {
       this.recordAudit("Self-check","Subprocess started",check.command+" "+check.args.join(" ")+" (cwd: "+cwd+")","running");
       const result = spawnSync(check.command, check.args, { cwd, encoding: "utf8", timeout: 3000, windowsHide: true });
       this.recordAudit("Self-check","Subprocess finished",check.command+" "+check.args.join(" ")+" — "+String(result.stdout||result.stderr||result.error||"").trim().slice(0,4000),!result.error&&result.status===0?"completed":"failed");
       const output = String(result.stdout || result.stderr || "").trim().split(/\r?\n/)[0].slice(0, 100);
-      report.push("- " + check.name + ": " + (!result.error && result.status === 0 ? "available" + (output ? " (" + output + ")" : "") : "unavailable"));
+      if (!result.error && result.status === 0) availableCommands.push(check.name + (output ? " " + output : ""));
     }
+    report.push("- Available: " + availableCommands.length + "/" + checks.length + (availableCommands.length ? " (" + availableCommands.join(", ") + ")" : ""));
     const config = this.config;
     if (config) {
-      try { const inspection = await this.inspectModel(config, config.model); this.modelSupportsReasoning = inspection.supportsReasoning; report.push("- Model details: " + inspection.source); report.push("- Reasoning capability: " + (this.modelSupportsReasoning ? "supported" : "not advertised; reasoning effort disabled")); this.recordAudit("Model server", "Model show response", JSON.stringify({model:config.model,source:inspection.source,supportsReasoning:inspection.supportsReasoning,details:inspection.details}), "completed"); } catch (error) { this.modelSupportsReasoning = false; report.push("- Model details unavailable: " + String(error)); this.recordAudit("Model server","Model show failed",String(error),"failed"); }
+      try { const inspection = await this.inspectModel(config, config.model); this.modelSupportsReasoning = inspection.supportsReasoning; report.push("- Model: " + config.model + " · reasoning: " + (this.modelSupportsReasoning ? "supported" : "not advertised")); const contextTokens = this.findModelTokenLimit(inspection.details); if (contextTokens) report.push("- Context window: " + contextTokens.toLocaleString() + " tokens"); report.push("- Metadata source: " + inspection.source); this.recordAudit("Model server", "Model show response", JSON.stringify({model:config.model,source:inspection.source,supportsReasoning:inspection.supportsReasoning,details:inspection.details}), "completed"); } catch (error) { this.modelSupportsReasoning = false; report.push("- Model details unavailable: " + String(error)); this.recordAudit("Model server","Model show failed",String(error),"failed"); }
       const base = config.baseUrl.replace(/\/+$/, "");
       const apiBase = base.endsWith("/v1") ? base : base + "/v1";
       const modelsUrl = apiBase + "/models";
@@ -550,7 +566,7 @@ class Permabot {
           const models = Array.isArray(payload.data) ? payload.data.map(item => item.id).filter((id): id is string => !!id) : [];
           report.push("- Model listing: available (" + models.length + " model(s))");
           this.recordAudit("Model server","Model listing response",JSON.stringify({url:modelsUrl,count:models.length,models}),"completed");
-          report.push("- Models: " + (models.length ? models.join(", ") : "server returned no model list"));
+
           report.push("- Configured model " + config.model + ": " + (models.length ? (models.includes(config.model) ? "listed" : "not listed") : "not verifiable"));
         }
       } catch (error) { report.push("- Model listing failed: " + (error instanceof Error ? error.message : String(error))); }
@@ -580,7 +596,7 @@ class Permabot {
       } catch (error) { report.push("- Chat/feature probe failed: " + (error instanceof Error ? error.message : String(error))); }
     }
     this.recordAudit("Self-check","Completed","Self-check report generated");
-    const summary = report.join("\n");
+    const summary = report.filter(line => line !== "Local commands:" && line !== "Model server:").join("\n");
     this.conversation.push({ role: "system", content: "Environment and server self-check results, verified by Permabot. Use these facts when planning work:\n" + summary });
     this.addMessage("status", summary, "muted");
     this.setStatus("Startup self-check complete.");
