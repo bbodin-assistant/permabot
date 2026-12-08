@@ -172,7 +172,7 @@ class Permabot {
   resolveWebviewView(view: vscode.WebviewView): void {
     this.chatView = view;
     view.webview.options = { enableScripts: true };
-    view.webview.html = this.chatHtml();
+    view.webview.html = createChatHtml();
     view.webview.onDidReceiveMessage((message) => this.onChatMessage(message));
     this.render();
   }
