@@ -51,3 +51,18 @@ At the beginning of the first conversation, Permabot runs a self-check. It repor
 Permabot checks the public GitHub Releases page for a newer stable version at startup. It asks before installing an update; it does not install or reload VS Code without confirmation. Use **Permabot: Check for Updates** to check manually, or set `permabot.updates.enabled` to `false` to disable automatic checks.
 
 To publish an update, increment the `version` in `package.json`, commit and push, then create and push a matching tag (for example, `v0.1.1`). The **Release Permabot VSIX** workflow packages the extension and attaches the `.vsix` file to a public GitHub Release. No Marketplace account or token is used.
+
+
+# Source architecture
+
+The extension host is the composition root. Feature logic is split by responsibility:
+
+- `config/config.ts`: configuration contract and defaults.
+- `agent/tools.ts`: model tool schemas and system prompt for native and text-protocol modes.
+- `llm/`: provider transport and streaming helpers (including tool capability detection and text protocol parsing).
+- `workspace/files.ts`: workspace-scoped file listing, reading, search, path validation, and ignore handling. `workspace/diff.ts`: pure unified-diff and content-hash utilities.
+- `webview/html.ts`: chat, settings, and terminal webview document rendering. `package.json` contributes all connection and generation defaults to VS Code Settings; these values seed `.permabot/config.json`.
+- `types.ts`: shared agent, approval, transcript, and terminal data contracts.
+- `extension.ts`: VS Code activation, dependency wiring, and lifecycle orchestration.
+
+This layout follows the responsibility boundaries in `SPEC.md` and avoids putting UI templates, agent schemas, and pure workspace utilities in the activation module.
