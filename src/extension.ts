@@ -4,6 +4,7 @@ import * as path from "node:path";
 import * as crypto from "node:crypto";
 import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
 import { compareVersions } from "./version";
+import { isToolCallingUnsupported } from "./tool-support";
 
 type Config = {
   provider: "openai-compatible";
@@ -539,7 +540,12 @@ class Permabot {
     if (!response.ok) {
       clearTimeout(timeout);
       signal.removeEventListener("abort", abort);
-      throw new Error(`Model server returned HTTP ${response.status}: ${(await response.text()).slice(0, 1000)}`);
+      const errorBody = (await response.text()).slice(0, 2000);
+      if (response.status === 400 && isToolCallingUnsupported(errorBody)) {
+        this.addMessage("status", "Tool calling is not supported by this model endpoint/model. Permabot detected this from the server response. Chat-only requests may work, but workspace inspection, file proposals, and command proposals require tool calling.", "muted");
+        throw new Error("This model endpoint does not support tool calling. Choose a model/server that supports OpenAI-compatible function tools to use Permabot's coding-agent features.");
+      }
+      throw new Error(`Model server returned HTTP ${response.status}: ${errorBody.slice(0, 1000)}`);
     }
     if (!response.body) {
       clearTimeout(timeout);
