@@ -24,6 +24,10 @@ async function main() {
   if (!extensionPackage.engines || !extensionPackage.engines.vscode) {
     throw new Error("Root package.json is not a VS Code extension manifest (engines.vscode is missing).");
   }
+  const extensionEntry = path.resolve(repoRoot, extensionPackage.main || "out/extension.js");
+  if (!fs.existsSync(extensionEntry)) {
+    throw new Error(`Compiled extension entry point is missing: ${extensionEntry}. Run npm run compile before the E2E suite.`);
+  }
 
   const { runTests } = require("@vscode/test-electron");
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "permabot-e2e-"));
