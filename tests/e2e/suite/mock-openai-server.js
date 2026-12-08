@@ -57,6 +57,11 @@ async function startMockOpenAIServer() {
   const requests = [];
 
   const server = http.createServer(async (request, response) => {
+    if (request.method === "GET" && request.url === "/v1/models") {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ data: [{ id: "mock-coder", object: "model" }] }));
+      return;
+    }
     if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
       response.writeHead(404);
       response.end("Not found");
@@ -72,6 +77,11 @@ async function startMockOpenAIServer() {
     } catch {
       response.writeHead(400);
       response.end("Invalid JSON");
+      return;
+    }
+
+    if (body.tools?.some((tool) => tool.function?.name === "permabot_probe")) {
+      sseResponse(response, [textChunk({ content: "O" })]);
       return;
     }
 
