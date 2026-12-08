@@ -2,7 +2,7 @@
   "name": "permabot",
   "displayName": "Permabot",
   "description": "A local-first, approval-based coding agent for VS Code.",
-  "version": "0.2.1",
+  "version": "0.2.0",
   "publisher": "bbodin-assistant",
   "license": "UNLICENSED",
   "engines": {
@@ -72,40 +72,6 @@
           "type": "boolean",
           "default": true,
           "description": "Automatically reveal the Permabot view when VS Code starts."
-        },
-        "permabot.baseUrl": {
-          "type": "string",
-          "default": "http://localhost:8000/v1",
-          "description": "Default OpenAI-compatible API base URL used when creating or completing .permabot/config.json."
-        },
-        "permabot.model": {
-          "type": "string",
-          "default": "your-model-id",
-          "description": "Default model identifier exposed by the configured server."
-        },
-        "permabot.apiKeyEnv": {
-          "type": "string",
-          "default": "PERMABOT_API_KEY",
-          "description": "Environment variable containing the API key. The key itself is never stored in settings."
-        },
-        "permabot.temperature": {
-          "type": "number",
-          "default": 0.2,
-          "minimum": 0,
-          "maximum": 2,
-          "description": "Default sampling temperature."
-        },
-        "permabot.maxTokens": {
-          "type": "integer",
-          "default": 8192,
-          "minimum": 1,
-          "description": "Default maximum response tokens."
-        },
-        "permabot.requestTimeoutMs": {
-          "type": "integer",
-          "default": 120000,
-          "minimum": 1000,
-          "description": "Default model request timeout in milliseconds."
         }
       }
     },

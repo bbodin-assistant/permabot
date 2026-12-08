@@ -17,5 +17,5 @@ export function buildSystemPrompt(textToolMode: boolean): string {
         : "Use list_files, read_file, and search_files to inspect the workspace when useful. For every file write, call propose_file_change and wait for user approval; never claim it is written before approval. For every shell command, call propose_command and wait for user approval; never execute commands yourself.",
       "After a user approves a proposal, continue the task using the returned tool result. Be concise and report verified outcomes.",
       "Do not access paths outside the workspace."
-    ].join("\\n");
+    ].join("\n");
 }

@@ -1,6 +1,4 @@
-import type { Config } from "./config/config";
-
-export export type Message = { kind: "thinking" | "final" | "user" | "status"; presentation: "muted" | "normal"; text: string };
+export type Message = { kind: "thinking" | "final" | "user" | "status"; presentation: "muted" | "normal"; text: string };
 export type Change = {
   id: string; path: string; operation: "create" | "update" | "delete";
   original: string | null; content: string | null; originalHash: string | null;
