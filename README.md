@@ -1,0 +1,68 @@
+# Permabot
+
+Permabot is a local-first VS Code coding assistant. It connects directly to an OpenAI Chat Completions-compatible server and requires approval before applying file changes or running shell commands.
+
+## Development
+
+Requirements: Node.js 20+, npm, and Visual Studio Code 1.90+.
+
+```sh
+npm install
+npm run compile
+```
+
+Open this repository in VS Code. Permabot automatically reveals its Activity Bar view on startup by default (`permabot.autoOpen`). Disable that setting if you prefer to open it manually.
+
+Use the **…** action in the Permabot view title to open the actions menu, then choose **Settings** or **Check for Updates**. Settings creates or edits `.permabot/config.json` in a visual form with a live JSON preview. You can alternatively create the file with **Permabot: Create Configuration**:
+
+```json
+{
+  "provider": "openai-compatible",
+  "baseUrl": "http://localhost:8000/v1",
+  "apiKeyEnv": "PERMABOT_API_KEY",
+  "model": "your-model-id",
+  "temperature": 0.2,
+  "maxTokens": 8192,
+  "requestTimeoutMs": 120000
+}
+```
+
+Set the API key in the environment variable named by `apiKeyEnv`; the key is not stored in the configuration file.
+
+## End-to-end test
+
+The deterministic VS Code integration test starts a local mock model server and asks Permabot to create and run a Fibonacci program:
+
+```sh
+npm run compile
+npm --prefix tests/e2e install
+npm --prefix tests/e2e test
+```
+
+The test verifies streamed reasoning/final output, approval-gated file creation, approval-gated command execution, and separate terminal output. GitHub Actions runs this scenario on pushes to `main` and pull requests.
+
+## Current prototype
+
+At the beginning of the first conversation, Permabot runs a self-check. It reports the OS, workspace path, availability of common local commands (`ls`, `rg`, `git`, `node`, `npm`, `python`, `python3`), the models returned by the server, and whether its chat/streaming and API tool-calling probe succeeds. If the server rejects API tools, Permabot switches to its local text-command protocol.\n\nThe first prototype implements the core chat/agent path, OpenAI-compatible SSE streaming, workspace read tools, whole-file change proposals, stale-file checks, command approval, and a dedicated terminal webview. See [SPEC.md](SPEC.md) for the MVP contract.
+
+
+## Updates without the Marketplace
+
+Permabot checks the public GitHub Releases page for a newer stable version at startup. It asks before installing an update; it does not install or reload VS Code without confirmation. Use **Permabot: Check for Updates** to check manually, or set `permabot.updates.enabled` to `false` to disable automatic checks.
+
+To publish an update, increment the `version` in `package.json`, commit and push, then create and push a matching tag (for example, `v0.1.1`). The **Release Permabot VSIX** workflow packages the extension and attaches the `.vsix` file to a public GitHub Release. No Marketplace account or token is used.
+
+
+# Source architecture
+
+The extension host is the composition root. Feature logic is split by responsibility:
+
+- `config/config.ts`: configuration contract and defaults.
+- `agent/tools.ts`: model tool schemas and system prompt for native and text-protocol modes.
+- `llm/`: provider transport and streaming helpers (including tool capability detection and text protocol parsing).
+- `workspace/files.ts`: workspace-scoped file listing, reading, search, path validation, and ignore handling. `workspace/diff.ts`: pure unified-diff and content-hash utilities.
+- `webview/html.ts`: chat, settings, and terminal webview document rendering. `package.json` contributes all connection and generation defaults to VS Code Settings; these values seed `.permabot/config.json`.
+- `types.ts`: shared agent, approval, transcript, and terminal data contracts.
+- `extension.ts`: VS Code activation, dependency wiring, and lifecycle orchestration.
+
+This layout follows the responsibility boundaries in `SPEC.md` and avoids putting UI templates, agent schemas, and pure workspace utilities in the activation module.
