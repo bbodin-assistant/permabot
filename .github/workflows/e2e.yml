@@ -44,4 +44,14 @@ jobs:
 
       - name: Run VS Code E2E suite (extension is required)
         working-directory: tests/e2e
-        run: xvfb-run -a npm test
+        run: |
+          set -o pipefail
+          xvfb-run -a npm test 2>&1 | tee /tmp/permabot-e2e.log
+
+      - name: Upload E2E diagnostic log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: permabot-e2e-log
+          path: /tmp/permabot-e2e.log
+          if-no-files-found: ignore
