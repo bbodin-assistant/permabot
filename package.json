@@ -32,6 +32,10 @@
       {
         "command": "permabot.checkForUpdates",
         "title": "Permabot: Check for Updates"
+      },
+      {
+        "command": "permabot.openSettings",
+        "title": "Permabot: Settings"
       }
     ],
     "viewsContainers": {
@@ -59,8 +63,23 @@
           "type": "boolean",
           "default": true,
           "description": "Check GitHub Releases for Permabot updates when VS Code starts."
+        },
+        "permabot.autoOpen": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically reveal the Permabot view when VS Code starts."
         }
       }
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "permabot.openSettings",
+          "when": "view == permabot.chatView",
+          "group": "navigation",
+          "icon": "$(ellipsis)"
+        }
+      ]
     }
   },
   "scripts": {
