@@ -11,9 +11,9 @@ npm install
 npm run compile
 ```
 
-Open this repository in VS Code and run **Permabot: Open Chat** from the Command Palette.
+Open this repository in VS Code. Permabot automatically reveals its Activity Bar view on startup by default (`permabot.autoOpen`). Disable that setting if you prefer to open it manually.
 
-Create `.permabot/config.json` in the workspace with **Permabot: Create Configuration**:
+Use the **…** action in the Permabot view title and choose **Settings** to create or edit `.permabot/config.json` in a visual form with a live JSON preview. The Command Palette also exposes **Permabot: Settings**. You can alternatively create the file with **Permabot: Create Configuration**:
 
 ```json
 {
