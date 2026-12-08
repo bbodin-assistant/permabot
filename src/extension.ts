@@ -667,7 +667,7 @@ class Permabot {
         for (const call of result.toolCalls) {
           this.recordAudit("Tool", "Tool call started", call.function.name + " " + call.function.arguments, "running");
           const outcome = await this.handleToolCall(call);
-          this.recordAudit("Tool", "Tool call finished", call.function.name + " — " + (outcome === "pending" ? "awaiting approval" : JSON.stringify(outcome).slice(0,800)), outcome === "pending" ? "pending approval" : (outcome && typeof outcome === "object" && "error" in outcome ? "failed" : "completed"));
+          this.recordAudit("Tool", "Tool call finished", call.function.name + " — " + (outcome === "pending" ? "awaiting approval" : (outcome && typeof outcome === "object" && "error" in outcome ? String(outcome.error) : "completed")), outcome === "pending" ? "pending approval" : (outcome && typeof outcome === "object" && "error" in outcome ? "failed" : "completed"));
           if (outcome === "pending") {
             hasPending = true;
             continue;
