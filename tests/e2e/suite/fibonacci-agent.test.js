@@ -111,7 +111,7 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     assert.equal(displayedRequest.endpoint, mock.baseUrl + "/chat/completions");
     assert.equal(sentBody.model, mock.requests[0].model);
     assert.deepEqual(sentBody.messages, mock.requests[0].messages, "Inspectable request must match the exact messages sent to the server.");
-    assert.equal(requestBlocks[0].text.includes("Bearer [REDACTED]"), true, "Authorization must be redacted in the request inspector.");
+    assert.equal(displayedRequest.headers.Authorization, "(not set)", "The request inspector must not invent or expose an authorization credential.");
     const thinkingMessages = snapshot.messages.filter(message => message.kind === "thinking");
     assert.ok(thinkingMessages.length >= 1);
     assert.equal(thinkingMessages[thinkingMessages.length - 1].expanded, false, "Thinking should auto-collapse once final output starts.");
@@ -192,7 +192,7 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     const proposal = snapshot.pendingChanges.find(change => change.path === "recovered.txt");
     await vscode.commands.executeCommand("permabot.testing.acceptChange", proposal.id);
     await waitForCondition(() => fs.existsSync(filePath), "Approved repaired file proposal was not applied.");
-    assert.equal(fs.readFileSync(filePath, "utf8"), "recovered\\n");
+    assert.equal(fs.readFileSync(filePath, "utf8"), "recovered\n");
     const completed = await waitForSnapshot(state => state.messages?.some(message => message.kind === "final" && /Created recovered.txt/.test(message.text)));
     assert.equal(mock.requestCount, 10, "Malformed response should trigger exactly one repair request and one post-approval continuation.");
     assert.ok(completed.messages.some(message => message.kind === "request" && /FORMAT VALIDATION FAILED/.test(message.text)));
