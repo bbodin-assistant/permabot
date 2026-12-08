@@ -132,7 +132,7 @@ suite("Permabot E2E: write and run Fibonacci", function () {
 
     const pending = snapshot.pendingCommands.find(command => command.command === "echo toto");
     await vscode.commands.executeCommand("permabot.testing.runCommand", pending.id);
-    snapshot = await waitForSnapshot(state => state.terminal.runs?.some(run => run.command === "echo toto" && run.status === "completed" && run.exitCode === 0));
+    snapshot = await waitForSnapshot(state => state.terminal.runs?.some(run => run.command === "echo toto" && run.status === "completed" && run.exitCode === 0) && state.messages?.some(message => message.kind === "final" && /approved command completed/.test(message.text)));
     const echoRun = snapshot.terminal.runs.find(run => run.command === "echo toto");
     assert.match(echoRun.stdout, /toto/);
     assert.equal(echoRun.cwd, path.resolve(workspaceRoot));
