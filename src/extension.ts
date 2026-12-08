@@ -51,6 +51,7 @@ export function activate(context: vscode.ExtensionContext): void {
       vscode.commands.registerCommand("permabot.testing.newSession", () => runtime!.testingNewSession()),
       vscode.commands.registerCommand("permabot.testing.switchSession", (id: string) => runtime!.testingSwitchSession(id)),
       vscode.commands.registerCommand("permabot.testing.reloadSessions", () => runtime!.testingReloadSessions()),
+      vscode.commands.registerCommand("permabot.testing.inspectModel", (model: string) => runtime!.testingInspectModel(model)),
       vscode.commands.registerCommand("permabot.testing.acceptChange", (id: string) => runtime!.acceptChange(id)),
       vscode.commands.registerCommand("permabot.testing.rejectChange", (id: string) => runtime!.rejectChange(id)),
       vscode.commands.registerCommand("permabot.testing.runCommand", (id: string) => runtime!.runCommand(id)),
@@ -318,6 +319,7 @@ class Permabot {
   testingNewSession(): void { this.createSession(); this.render(); }
   testingSwitchSession(id: string): void { const selected=this.sessions.find(item=>item.id===id); if(selected){this.persistSessions();this.loadSession(selected);this.render();} }
   async testingReloadSessions(): Promise<void> { await this.persistPromise; const saved=this.context.workspaceState.get<any>("permabot.sessions.v1"); if(saved&&Array.isArray(saved.sessions)){this.sessions=saved.sessions;const selected=this.sessions.find(item=>item.id===saved.activeSessionId)??this.sessions[0];if(selected)this.loadSession(selected);this.render();} }
+  async testingInspectModel(model: string): Promise<any> { if (!this.config) throw new Error("Permabot is not configured."); const result = await this.inspectModel(this.config, model); this.modelSupportsReasoning = result.supportsReasoning; return result; }
 
   snapshot(): Snapshot {
     return {
@@ -485,7 +487,7 @@ class Permabot {
   private apiBaseUrl(config: Config): string { const base = config.baseUrl.replace(/\/+$/, ""); return base.endsWith("/v1") ? base : base + "/v1"; }
   private apiHeaders(config: Config): Record<string, string> { const headers: Record<string, string> = { "Content-Type": "application/json" }; const key = config.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined; if (key) headers.Authorization = "Bearer " + key; return headers; }
   private async inspectModel(config: Config, model: string): Promise<any> {
-    const apiBase = this.apiBaseUrl(config); const root = apiBase.endsWith("/v1") ? apiBase.slice(0, -3) : apiBase; const headers = this.apiHeaders(config); let details: any = null; let source = "";
+    const apiBase = this.apiBaseUrl(config); const root = apiBase.endsWith("/v1") ? apiBase.slice(0, -3) : apiBase; const headers = this.apiHeaders(config); let details: any = null; let source = ""; this.recordAudit("Model server","Model show request",JSON.stringify({model,endpoint:root+"/api/show"}),"running");
     try { const r = await fetch(root + "/api/show", { method: "POST", headers, signal: AbortSignal.timeout(8000), body: JSON.stringify({ model, verbose: true }) }); if (r.ok) { details = await r.json(); source = "POST /api/show"; } } catch {}
     if (!details) { try { const r = await fetch(apiBase + "/models/" + encodeURIComponent(model), { headers, signal: AbortSignal.timeout(8000) }); if (r.ok) { details = await r.json(); source = "GET /v1/models/{id}"; } } catch {} }
     const capabilities: string[] = []; const parameters: string[] = [];
