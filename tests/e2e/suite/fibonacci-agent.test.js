@@ -123,7 +123,6 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     assert.ok(snapshot.messages.filter(message => message.kind === "user" || message.kind === "final").every(message => message.timestamp), "Sent and received messages must have timestamps.");
     assert.ok(snapshot.audit.some(event => event.action === "Irrelevant tool calls blocked"), "The irrelevant list_files call must be blocked and audited.");
     assert.equal(snapshot.audit.some(event => event.category === "Workspace" && event.action === "Directory listing"), false, "Identity questions must not inspect the workspace.");
-    console.log("PERMABOT_DIAGNOSTIC", JSON.stringify({requestCount:mock.requestCount,requestLength:mock.requests.length,activeSessionId:snapshot.activeSessionId,messages:snapshot.messages.map(message=>({kind:message.kind,text:message.text.slice(0,100)})),audit:snapshot.audit.map(event=>({category:event.category,action:event.action,details:event.details.slice(0,100)}))}));
     assert.ok(mock.requests.length >= 4, "Expected a model request for the identity question.");
     assert.equal(mock.requests[3].reasoning_effort, "high");
 
@@ -134,7 +133,6 @@ suite("Permabot E2E: write and run Fibonacci", function () {
 
     await vscode.commands.executeCommand("permabot.testing.submitPrompt", 'Please execute "echo toto"');
     snapshot = await vscode.commands.executeCommand("permabot.testing.getSnapshot");
-    console.log("PERMABOT_ECHO_DIAGNOSTIC", JSON.stringify({requestCount:mock.requestCount,requests:mock.requests.length,status:snapshot.statusText,pending:snapshot.pendingCommands,messages:snapshot.messages.slice(-8).map(message=>({kind:message.kind,text:message.text.slice(0,160)})),audit:snapshot.audit.slice(-8).map(event=>({action:event.action,details:event.details}))}));
     snapshot = await waitForSnapshot(state => state.pendingCommands?.some(command => command.command === "echo toto" && command.status === "pending"));
     assert.equal(snapshot.terminal.runs.length, 0, "A model claim must not execute a command.");
     assert.ok(snapshot.audit.some(event => event.action === "Command proposed" && /echo toto/.test(event.details)));
@@ -142,9 +140,9 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     const pending = snapshot.pendingCommands.find(command => command.command === "echo toto");
     await vscode.commands.executeCommand("permabot.testing.runCommand", pending.id);
     snapshot = await waitForSnapshot(state => state.terminal.runs?.some(run => run.command === "echo toto" && run.status === "completed"));
-    console.log("PERMABOT_AFTER_ECHO", JSON.stringify({requestCount:mock.requestCount,run:snapshot.terminal.runs.find(run=>run.command==="echo toto"),status:snapshot.statusText,messages:snapshot.messages.slice(-8).map(message=>({kind:message.kind,text:message.text.slice(0,200)})),audit:snapshot.audit.slice(-10).map(event=>({action:event.action,details:event.details.slice(0,200),status:event.status}))}));
     snapshot = await waitForSnapshot(state => state.messages?.some(message => message.kind === "final" && /approved command completed/.test(message.text)));
     assert.equal(snapshot.pendingCommands.some(command => command.status === "pending"), false, "A completed command must not be proposed again when the agent resumes.");
+    assert.equal(mock.requestCount, 7, "The command result should cause one model continuation, not a duplicate command proposal.");
     const echoRun = snapshot.terminal.runs.find(run => run.command === "echo toto");
     assert.match(echoRun.stdout, /toto/);
     assert.equal(echoRun.cwd, fs.realpathSync(workspaceRoot));
