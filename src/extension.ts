@@ -529,7 +529,7 @@ class Permabot {
         method: "POST", headers, signal: controller.signal,
         body: JSON.stringify({
           model: this.config.model, messages: [{ role: "system", content: this.systemPrompt() }, ...this.conversation],
-          tools: this.toolDefinitions(), tool_choice: "auto", stream: true,
+          ...(this.textToolMode ? {} : { tools: this.toolDefinitions(), tool_choice: "auto" }), stream: true,
           temperature: this.config.temperature ?? 0.2, max_tokens: this.config.maxTokens ?? 8192
         })
       });
@@ -543,9 +543,10 @@ class Permabot {
       clearTimeout(timeout);
       signal.removeEventListener("abort", abort);
       const errorBody = (await response.text()).slice(0, 2000);
-      if (response.status === 400 && isToolCallingUnsupported(errorBody)) {
-        this.addMessage("status", "Tool calling is not supported by this model endpoint/model. Permabot detected this from the server response. Chat-only requests may work, but workspace inspection, file proposals, and command proposals require tool calling.", "muted");
-        throw new Error("This model endpoint does not support tool calling. Choose a model/server that supports OpenAI-compatible function tools to use Permabot's coding-agent features.");
+      if (response.status === 400 && !this.textToolMode && isToolCallingUnsupported(errorBody)) {
+        this.textToolMode = true;
+        this.addMessage("status", "This model rejects API tool definitions. Permabot is switching to its text-command protocol and retrying without tools.", "muted");
+        return await this.chatCompletion(signal);
       }
       throw new Error(`Model server returned HTTP ${response.status}: ${errorBody.slice(0, 1000)}`);
     }
