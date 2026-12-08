@@ -685,6 +685,8 @@ class Permabot {
     const timeout = setTimeout(() => controller.abort(), this.config.requestTimeoutMs ?? 120000);
     this.setStatus("Waiting for response from model server…");
     let response: Response;
+    const requestStartedAt = new Date().toISOString();
+    this.recordAudit("Model", "Request started", JSON.stringify({endpoint:url,model:this.config.model,reasoningEffort:this.config.reasoningEffort??"high",toolMode:this.textToolMode?"text-protocol":"native"}), "running");
     try {
       response = await fetch(url, {
         method: "POST", headers, signal: controller.signal,
@@ -705,6 +707,7 @@ class Permabot {
       clearTimeout(timeout);
       signal.removeEventListener("abort", abort);
       const errorBody = (await response.text()).slice(0, 2000);
+      this.recordAudit("Model", "Request rejected", JSON.stringify({endpoint:url,httpStatus:response.status,elapsedMs:Date.now()-Date.parse(requestStartedAt),detail:errorBody.slice(0,500)}), "failed");
       if (response.status === 400 && !this.textToolMode && isToolCallingUnsupported(errorBody)) {
         this.textToolMode = true;
         this.addMessage("status", "This model rejects API tool definitions. Permabot is switching to its text-command protocol and retrying without tools.", "muted");
@@ -717,6 +720,7 @@ class Permabot {
       signal.removeEventListener("abort", abort);
       throw new Error("Model server returned an empty streaming response.");
     }
+    this.recordAudit("Model", "Response accepted", JSON.stringify({endpoint:url,httpStatus:response.status,contentType:response.headers.get("content-type"),elapsedMs:Date.now()-Date.parse(requestStartedAt)}));
     this.setStatus("Receiving response from model server…");
     let content = "";
     let thinkingText = "";
@@ -763,7 +767,9 @@ class Permabot {
       clearTimeout(timeout);
       signal.removeEventListener("abort", abort);
     }
+    this.recordAudit("Model", "Response stream completed", JSON.stringify({elapsedMs:Date.now()-Date.parse(requestStartedAt),reasoningBytes:Buffer.byteLength(thinkingText,"utf8"),answerBytes:Buffer.byteLength(content,"utf8"),toolCalls:calls.size}));
     if (thinkingText.trim()) this.addMessage("thinking", thinkingText, "muted");
+    else this.addMessage("status", "The model server did not return a separate reasoning field for this response.", "muted");
     if (this.textToolMode) {
       const parsed = parseTextToolCalls(content);
       if (parsed.toolCalls.length) {
