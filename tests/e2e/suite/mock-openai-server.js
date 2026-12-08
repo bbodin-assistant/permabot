@@ -141,8 +141,10 @@ async function startMockOpenAIServer() {
 
     if (requestCount === 3) {
       sseResponse(response, [
-        textChunk({ reasoning_content: "The command completed successfully." }),
-        textChunk({ content: "Created and ran fibonacci.py. It printed the first 10 Fibonacci numbers successfully." }),
+        textChunk({ reasoning_content: "The command " }),
+        textChunk({ reasoning_content: "completed successfully." }),
+        textChunk({ content: "Created and ran " }),
+        textChunk({ content: "fibonacci.py. It printed the first 10 Fibonacci numbers successfully." }),
         {
           id: "mock-chat-completion",
           object: "chat.completion.chunk",
@@ -189,6 +191,16 @@ async function startMockOpenAIServer() {
       return;
     }
 
+    if (requestCount === 8) {
+      sseResponse(response, [textChunk({ reasoning_content: "I will create the requested file." }),textChunk({ content: "<permabot_tool>propose_file_change" }),{ id: "mock-chat-completion", object: "chat.completion.chunk", created: 1, model: "mock-coder", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }]); return;
+    }
+    if (requestCount === 9) {
+      const repaired = "<permabot_tool>" + JSON.stringify({name:"propose_file_change",arguments:{path:"recovered.txt",operation:"create",content:"recovered\n"}}) + "</permabot_tool>";
+      sseResponse(response, [textChunk({ content: repaired }),{ id: "mock-chat-completion", object: "chat.completion.chunk", created: 1, model: "mock-coder", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }]); return;
+    }
+    if (requestCount === 10) {
+      sseResponse(response, [textChunk({ content: "Created recovered.txt after validating and approving the file proposal." }),{ id: "mock-chat-completion", object: "chat.completion.chunk", created: 1, model: "mock-coder", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }]); return;
+    }
     response.writeHead(500);
     response.end("Unexpected extra model request");
   });

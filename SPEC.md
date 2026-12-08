@@ -61,7 +61,19 @@ Display timestamps for sent and received messages. Tool activity entries must al
 - Inspect the selected model before the first chat request after startup or a model change. Send `reasoning_effort` only when model support is confirmed and the server has not rejected the parameter.
 - Audit model-list and model-detail requests/responses without logging credentials.
 
-## 5. Thinking and reasoning effort
+## 5. Streaming, request transparency, and validation
+
+- Stream provider response deltas into the chat as they arrive; update the visible message incrementally rather than waiting for the completed response.
+- Render provider-supplied reasoning deltas live in a separate muted Model notes block. Keep it expanded while reasoning is arriving, then collapse it automatically when the first final-answer content delta arrives. The user can reopen it.
+- Do not fabricate, infer, or expose hidden model reasoning. Show only reasoning fields actually returned by the configured server.
+- Before each model request, retain the exact serialized JSON request body, including system prompt, full conversation, tool definitions, model and generation parameters. Display it as a timestamped, clickable expandable LLM request block in the transcript. Include endpoint and request headers but redact authorization credentials.
+- Preserve request blocks in session history so users can inspect what was sent after switching sessions or restarting VS Code.
+- Validate all tool payloads before dispatch: complete protocol envelope, valid JSON, known tool name, object arguments, required fields and field types. No partial or malformed payload may execute.
+- If the text tool protocol is malformed, suppress the raw marker, record the validation failure, and perform at most one bounded format-correction retry with explicit feedback. If the retry is invalid, stop and state that no action was taken.
+- For schema-invalid native or text tool arguments, return a structured validation error to the model for correction; never execute the invalid call.
+- Record validation failures, retry attempts, and outcomes in the visible audit trail.
+
+## 6. Thinking and reasoning effort
 
 - Render provider-supplied reasoning content separately from final answers in a muted, expandable section.
 - Do not fabricate, infer, or expose hidden model reasoning. Show only reasoning fields actually returned by the configured server.
@@ -71,7 +83,7 @@ Display timestamps for sent and received messages. Tool activity entries must al
 - Send the configured value using the OpenAI-compatible `reasoning_effort` request field. If the server rejects or ignores this field, show a clear compatibility message and do not claim the requested effort was applied.
 - Expose the setting in Permabot Settings and persist it in `.permabot/config.json`.
 
-## 6. Activity and audit trail
+## 7. Activity and audit trail
 
 ### 5.1 Complete visible activity log
 
@@ -107,7 +119,7 @@ The chat must provide a chronological, inspectable activity timeline. Log all op
 - Read-only self-check subprocesses must be explicitly listed in the activity log, with their command, arguments, working directory, and result.
 - Tests must verify that a conversational prompt such as “Who are you?” does not trigger workspace tools or shell commands.
 
-## 7. Model protocol and agent behavior
+## 8. Model protocol and agent behavior
 
 - Support native OpenAI-compatible tool/function calling.
 - If the server rejects API tools, retry using the documented text-command protocol.
@@ -119,7 +131,7 @@ The chat must provide a chronological, inspectable activity timeline. Log all op
 - Bound tool-call rounds and support cancellation.
 - A model's assertion that it performed an action is not evidence that the action occurred.
 
-## 8. Workspace tools and boundaries
+## 9. Workspace tools and boundaries
 
 Initial tools:
 | Tool | Access | Behavior |
@@ -137,7 +149,7 @@ Initial tools:
 - Reject binary files and enforce documented file-size limits.
 - Do not access files outside the workspace.
 
-## 9. File-change lifecycle
+## 10. File-change lifecycle
 
 Each proposal has a unique ID, session ID, relative path, operation, original content/hash, proposed content, unified diff, timestamps, and status.
 
@@ -150,7 +162,7 @@ Each proposal has a unique ID, session ID, relative path, operation, original co
 7. Record applied/failed outcome and timestamp.
 8. Rejection must not alter the workspace.
 
-## 10. Command lifecycle
+## 11. Command lifecycle
 
 Each command record has a unique ID, session ID, exact command, working directory, explanation, proposal/approval/start/end timestamps, stdout, stderr, exit code, and status.
 
@@ -163,7 +175,7 @@ Each command record has a unique ID, session ID, exact command, working director
 7. Support cancellation and record its outcome.
 8. Never report success unless the process completed with exit code 0.
 
-## 11. Configuration
+## 12. Configuration
 
 Workspace configuration: `.permabot/config.json`.
 
@@ -194,11 +206,13 @@ Example:
 
 Never store or log API key values. Validate settings and report unsupported server parameters explicitly.
 
-## 12. UI requirements
+## 13. UI requirements
 
 - Chat transcript with timestamped user, assistant, thinking, status, and activity entries.
 - Persistent composer pinned to the bottom.
-- Expandable provider-supplied thinking/model notes.
+- Live provider-supplied thinking/model notes, expanded while arriving and collapsed when final output begins.
+- Timestamped expandable LLM request blocks containing the exact serialized request body, with credentials redacted.
+- Visible tool-format validation, bounded repair retries, and validation audit records.
 - Live status text.
 - Session selector and create/rename/delete session controls.
 - Auditable activity timeline with filters/details where practical.
@@ -206,7 +220,7 @@ Never store or log API key values. Validate settings and report unsupported serv
 - Separate terminal view with streaming stdout/stderr and stop action.
 - Settings loads the live `/v1/models` list, displays selected-model details from `/api/show` or `/v1/models/{id}`, and enables reasoning effort only when explicitly supported.
 
-## 13. Architecture
+## 14. Architecture
 
 - Extension host: VS Code integration, session persistence, workspace access, config, command process lifecycle, audit events.
 - Chat webview: transcript, timestamps, session controls, activity details, approvals, composer, status.
@@ -217,7 +231,7 @@ Never store or log API key values. Validate settings and report unsupported serv
 - Command runner: exact approved command, streaming output, exit status, cancellation.
 - Storage: versioned persistent sessions and append-only action records.
 
-## 14. Non-functional requirements
+## 15. Non-functional requirements
 
 - TypeScript with strict type checking.
 - No mandatory external backend, telemetry, or third-party prompt upload.
@@ -227,7 +241,7 @@ Never store or log API key values. Validate settings and report unsupported serv
 - Audit data must distinguish locally verified events from model-generated statements.
 - Tests cover session persistence/isolation, timestamps, audit completeness, no hidden execution, command status truthfulness, tool-less protocol, reasoning effort, and view switching.
 
-## 15. Acceptance criteria
+## 16. Acceptance criteria
 
 1. A prompt such as “Who are you?” receives a direct conversational answer and does not list/read/search files or run commands.
 2. Switching tabs and reopening the view preserves the current session.
@@ -241,10 +255,14 @@ Never store or log API key values. Validate settings and report unsupported serv
 10. The activity log shows exact command, cwd, process state, stdout, stderr, exit code, and timestamps.
 11. Thinking content is expandable when the provider supplies it; otherwise a truthful activity indicator is shown.
 12. Model selection comes from `/v1/models`; selected-model details are displayed, and reasoning effort is available and sent only when the model explicitly advertises support.
+13. Assistant output streams incrementally; provider reasoning is visible live and auto-collapses when final output begins.
+14. Every LLM request is inspectable through a timestamped expandable transcript block containing the exact request JSON body with credentials redacted.
+15. Malformed tool payloads are validated and rejected before dispatch, followed by at most one corrective retry; invalid tool arguments are schema-checked before any workspace action.
+16. The specification remains the source of truth for all transparency and safety behaviours.
 13. All previous Permabot requirements remain: safe workspace boundaries, diff previews, stale-file protection, explicit approvals, terminal streaming, cancellation, self-check, update checker, and tool-less server fallback.
 14. This specification is the contract: implementation and tests must be updated whenever requirements change.
 
-## 16. Previously requested product requirements retained
+## 17. Previously requested product requirements retained
 
 - Startup self-check: report OS/platform, workspace, Node, available local tools, server/model availability, SSE support, and API-tool support. Log each local probe.
 - Auto-open chat at startup (user configurable).
