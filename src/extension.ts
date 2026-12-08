@@ -366,6 +366,7 @@ class Permabot {
     if (proposal.operation === "create") {
       if (exists) throw new Error("Cannot create file: it already exists. Ask the agent to regenerate the proposal.");
     } else {
+      this.recordAudit("Workspace", "File read for stale-change check", proposal.path + (exists ? " — reading current file hash" : " — file missing"));
       if (!exists || proposal.originalHash !== hashContent(fs.readFileSync(target, "utf8"))) {
         proposal.status = "failed";
         this.render();
