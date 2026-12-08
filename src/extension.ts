@@ -80,6 +80,7 @@ class Permabot {
   private statusText = "Ready";
   private textToolMode = false;
   private reasoningEffortSupported = true;
+  private modelSupportsReasoning = false;
   private selfCheckComplete = false;
   private streamingMessage?: Message;
   private requestAbort?: AbortController;
@@ -272,6 +273,8 @@ class Permabot {
     panel.webview.html = createSettingsHtml(current);
     panel.webview.onDidReceiveMessage(async (message) => {
       if (message.type === "close") { panel.dispose(); return; }
+      if (message.type === "ready" || message.type === "refreshModels") { if (message.config) current = { ...current, ...message.config }; await this.loadModelsForSettings(panel, current); return; }
+      if (message.type === "selectModel" && typeof message.model === "string") { if (message.config) current = { ...current, ...message.config }; current.model = message.model; await this.loadModelDetailsForSettings(panel, current, message.model); return; }
       if (message.type !== "save") return;
       try {
         const value = message.config as Config;
@@ -292,6 +295,7 @@ class Permabot {
         fs.writeFileSync(temp, serialized, { flag: "w" });
         fs.renameSync(temp, file);
         this.loadConfiguration();
+        this.selfCheckComplete = false;
         await panel.webview.postMessage({ type: "saved" });
         void vscode.window.showInformationMessage("Permabot configuration saved.");
       } catch (error) {
@@ -478,6 +482,20 @@ class Permabot {
     this.output.dispose();
   }
 
+  private apiBaseUrl(config: Config): string { const base = config.baseUrl.replace(/\/+$/, ""); return base.endsWith("/v1") ? base : base + "/v1"; }
+  private apiHeaders(config: Config): Record<string, string> { const headers: Record<string, string> = { "Content-Type": "application/json" }; const key = config.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined; if (key) headers.Authorization = "Bearer " + key; return headers; }
+  private async inspectModel(config: Config, model: string): Promise<any> {
+    const apiBase = this.apiBaseUrl(config); const root = apiBase.endsWith("/v1") ? apiBase.slice(0, -3) : apiBase; const headers = this.apiHeaders(config); let details: any = null; let source = "";
+    try { const r = await fetch(root + "/api/show", { method: "POST", headers, signal: AbortSignal.timeout(8000), body: JSON.stringify({ model, verbose: true }) }); if (r.ok) { details = await r.json(); source = "POST /api/show"; } } catch {}
+    if (!details) { try { const r = await fetch(apiBase + "/models/" + encodeURIComponent(model), { headers, signal: AbortSignal.timeout(8000) }); if (r.ok) { details = await r.json(); source = "GET /v1/models/{id}"; } } catch {} }
+    const capabilities: string[] = []; const parameters: string[] = [];
+    const hasFlag = (v: any): boolean => !!v && typeof v === "object" && Object.entries(v).some(([k,x]) => (/^(supports_reasoning|reasoning_supported|supports_thinking|thinking_supported)$/i.test(k) && x === true) || (typeof x === "object" && hasFlag(x)));
+    const walk = (v: any): void => { if (!v || typeof v !== "object") return; for (const [k,x] of Object.entries(v)) { if ((k === "capabilities" || k === "supported_parameters" || k === "supportedParameters") && Array.isArray(x)) { for (const item of x) if (typeof item === "string") (k === "capabilities" ? capabilities : parameters).push(item.toLowerCase()); } else if (typeof x === "object") walk(x); } }; walk(details);
+    return { details, source: source || "No model detail endpoint available", supportsReasoning: capabilities.some(x => x === "reasoning" || x === "thinking") || parameters.includes("reasoning_effort") || hasFlag(details) };
+  }
+  private async loadModelsForSettings(panel: vscode.WebviewPanel, config: Config): Promise<void> { try { const r = await fetch(this.apiBaseUrl(config) + "/models", { headers: this.apiHeaders(config), signal: AbortSignal.timeout(10000) }); if (!r.ok) throw new Error("HTTP " + r.status + " " + (await r.text()).slice(0,300)); const p = await r.json() as {data?: Array<{id?:string}>}; const models = Array.isArray(p.data) ? p.data.map(x => x.id).filter((x): x is string => !!x) : []; await panel.webview.postMessage({type:"models",models,selected:config.model}); } catch (error) { await panel.webview.postMessage({type:"modelsError",message:"Could not load /v1/models: " + String(error)}); } }
+  private async loadModelDetailsForSettings(panel: vscode.WebviewPanel, config: Config, model: string): Promise<void> { await panel.webview.postMessage({type:"modelDetailsLoading",model}); const result = await this.inspectModel(config,model); await panel.webview.postMessage({type:"modelDetails",model,details:result.details,source:result.source,supportsReasoning:result.supportsReasoning}); }
+
   private async runSelfCheck(): Promise<void> {
     if (this.selfCheckComplete) return;
     this.selfCheckComplete = true;
@@ -509,6 +527,11 @@ class Permabot {
     }
     const config = this.config;
     if (config) {
+      const inspection = await this.inspectModel(config, config.model);
+      this.modelSupportsReasoning = inspection.supportsReasoning;
+      report.push("- Model details: " + inspection.source);
+      report.push("- Reasoning capability: " + (this.modelSupportsReasoning ? "supported" : "not advertised; reasoning effort disabled"));
+      this.recordAudit("Model server", "Model show response", JSON.stringify({model:config.model,source:inspection.source,supportsReasoning:inspection.supportsReasoning,details:inspection.details}), "completed");
       const base = config.baseUrl.replace(/\/+$/, "");
       const apiBase = base.endsWith("/v1") ? base : base + "/v1";
       const modelsUrl = apiBase + "/models";
@@ -733,7 +756,7 @@ class Permabot {
           model: this.config.model, messages: [{ role: "system", content: buildSystemPrompt(this.textToolMode) }, ...this.conversation],
           ...(this.textToolMode ? {} : { tools: getToolDefinitions(), tool_choice: "auto" }), stream: true,
           temperature: this.config.temperature ?? 0.2, max_tokens: this.config.maxTokens ?? 8192,
-          ...(this.reasoningEffortSupported ? { reasoning_effort: this.config.reasoningEffort ?? "high" } : {})
+          ...(this.reasoningEffortSupported && this.modelSupportsReasoning ? { reasoning_effort: this.config.reasoningEffort ?? "high" } : {})
         })
       });
     } catch (error) {
