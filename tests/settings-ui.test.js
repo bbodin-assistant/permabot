@@ -14,6 +14,7 @@ test("settings reflect the configured Base URL and refresh models from the curre
     reasoningEffort: "high"
   });
 
+  assert.ok(html.includes('"baseUrl":"https://models.example.test/v1"'), "The Base URL from the effective configuration must be passed into the settings form.");
   assert.match(html, /id="baseUrl"[^>]*placeholder=/);
   assert.match(html, /id="refresh"[^>]*title="Reload models from this Base URL"/);
   assert.match(html, /document\.getElementById\("refresh"\)\.onclick=refreshModels/);
