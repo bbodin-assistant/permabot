@@ -466,6 +466,77 @@ class Permabot {
     this.output.dispose();
   }
 
+  private async runSelfCheck(): Promise<void> {
+    if (this.selfCheckComplete) return;
+    this.selfCheckComplete = true;
+    const report: string[] = [
+      "Permabot self-check",
+      "OS: " + os.type() + " " + os.release() + " (" + process.platform + "/" + process.arch + ")",
+      "Workspace: " + (this.root ?? "not open"),
+      "Node.js: " + process.version,
+      "Local commands:"
+    ];
+    const cwd = this.root ?? process.cwd();
+    const checks = [
+      { name: "ls", command: "ls", args: ["-la"] },
+      { name: "rg", command: "rg", args: ["--version"] },
+      { name: "git", command: "git", args: ["--version"] },
+      { name: "node", command: "node", args: ["--version"] },
+      { name: "npm", command: "npm", args: ["--version"] },
+      { name: "python", command: "python", args: ["--version"] },
+      { name: "python3", command: "python3", args: ["--version"] }
+    ];
+    for (const check of checks) {
+      const result = spawnSync(check.command, check.args, { cwd, encoding: "utf8", timeout: 3000, windowsHide: true });
+      const output = String(result.stdout || result.stderr || "").trim().split(/\\r?\\n/)[0].slice(0, 100);
+      report.push("- " + check.name + ": " + (!result.error && result.status === 0 ? "available" + (output ? " (" + output + ")" : "") : "unavailable"));
+    }
+    const config = this.config;
+    if (config) {
+      const base = config.baseUrl.replace(/\\/+$/, "");
+      const modelsUrl = base.endsWith("/v1") ? base + "/models" : base + "/v1/models";
+      const chatUrl = base.endsWith("/v1") ? base + "/chat/completions" : base + "/v1/chat/completions";
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      const apiKey = config.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined;
+      if (apiKey) headers.Authorization = "Bearer " + apiKey;
+      report.push("Model server:");
+      try {
+        const response = await fetch(modelsUrl, { headers, signal: AbortSignal.timeout(8000) });
+        if (!response.ok) report.push("- Model listing: HTTP " + response.status);
+        else {
+          const payload = await response.json() as { data?: Array<{ id?: string }> };
+          const models = Array.isArray(payload.data) ? payload.data.map(item => item.id).filter((id): id is string => !!id) : [];
+          report.push("- Model listing: available (" + models.length + " model(s))");
+          report.push("- Models: " + (models.length ? models.join(", ") : "server returned no model list"));
+          report.push("- Configured model " + config.model + ": " + (models.length ? (models.includes(config.model) ? "listed" : "not listed") : "not verifiable"));
+        }
+      } catch (error) { report.push("- Model listing failed: " + (error instanceof Error ? error.message : String(error))); }
+      try {
+        const response = await fetch(chatUrl, {
+          method: "POST", headers, signal: AbortSignal.timeout(12000),
+          body: JSON.stringify({ model: config.model, messages: [{ role: "user", content: "Reply OK. Do not call tools." }],
+            tools: [{ type: "function", function: { name: "permabot_probe", description: "Capability probe", parameters: { type: "object", properties: {} } } }],
+            tool_choice: "auto", stream: true, max_tokens: 1 })
+        });
+        if (!response.ok) {
+          const detail = (await response.text()).slice(0, 500);
+          if (response.status === 400 && isToolCallingUnsupported(detail)) {
+            this.textToolMode = true;
+            report.push("- API tool calling: unsupported; enabled local text-command fallback");
+          } else report.push("- Chat/feature probe: HTTP " + response.status + " (" + detail + ")");
+        } else {
+          const contentType = response.headers.get("content-type") ?? "";
+          report.push("- Chat completions: available");
+          report.push("- Streaming: " + (contentType.includes("text/event-stream") ? "SSE available" : (contentType || "unknown response type")));
+          report.push("- API tool calling: request accepted");
+          await response.body?.cancel().catch(() => undefined);
+        }
+      } catch (error) { report.push("- Chat/feature probe failed: " + (error instanceof Error ? error.message : String(error))); }
+    }
+    const summary = report.join("\\n");
+    this.conversation.push({ role: "system", content: "Environment and server self-check results, verified by Permabot. Use these facts when planning work:\\n" + summary });
+    this.addMessage("status", summary, "muted");
+  }
   private loadConfiguration(): void {
     const folder = vscode.workspace.workspaceFolders?.[0];
     if (!folder) { this.root = undefined; this.config = undefined; return; }
