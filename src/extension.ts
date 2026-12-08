@@ -602,7 +602,9 @@ class Permabot {
   }
 
   private explicitCommandFromLatestPrompt(): string | undefined {
-    const latest = [...this.messages].reverse().find((message) => message.kind === "user")?.text ?? "";
+    const latestMessage = [...this.messages].reverse().find((message) => message.kind === "user");
+    if (latestMessage?.commandHandled) return undefined;
+    const latest = latestMessage?.text ?? "";
     if (!/\b(?:run|execute)\b/i.test(latest)) return undefined;
     const match = latest.match(/\b(?:run|execute)\s+(?:the\s+)?(?:command\s+)?[\"'\x60]([^\"'\x60]+)[\"'\x60]/i);
     return match?.[1]?.trim() || undefined;
@@ -633,6 +635,8 @@ class Permabot {
             this.messages = this.messages.filter((message) => message !== this.streamingMessage);
             this.streamingMessage = undefined;
           }
+          const latestUserMessage = [...this.messages].reverse().find(message => message.kind === "user");
+          if (latestUserMessage) latestUserMessage.commandHandled = true;
           const id = crypto.randomUUID();
           this.commands.push({ id, command: explicitCommand, cwd: ".", explanation: "Prepared from your explicit request. Review the command before running it.", status: "pending", toolCallId: "manual:" + id, toolName: "propose_command", toolArguments: JSON.stringify({ command: explicitCommand, cwd: "." }) });
           this.recordAudit("Command", "Command proposed", JSON.stringify({command:explicitCommand,cwd:"."}), "pending approval");
@@ -857,6 +861,8 @@ class Permabot {
           return "pending";
         }
         case "propose_command": {
+          const latestUserMessage = [...this.messages].reverse().find(message => message.kind === "user");
+          if (latestUserMessage) latestUserMessage.commandHandled = true;
           const command = String(args.command ?? "");
           this.setStatus("Preparing command for approval…");
           if (!command.trim()) throw new Error("Command must not be empty.");
