@@ -135,7 +135,7 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     snapshot = await waitForSnapshot(state => state.terminal.runs?.some(run => run.command === "echo toto" && run.status === "completed" && run.exitCode === 0));
     const echoRun = snapshot.terminal.runs.find(run => run.command === "echo toto");
     assert.match(echoRun.stdout, /toto/);
-    assert.equal(echoRun.cwd, ".");
+    assert.equal(echoRun.cwd, path.resolve(workspaceRoot));
     assert.ok(echoRun.startedAt && echoRun.completedAt);
     assert.ok(snapshot.audit.some(event => event.action === "Process spawned" && /echo toto/.test(event.details)));
     assert.ok(snapshot.audit.some(event => event.action === "Process finished" && /"exitCode":0/.test(event.details)));
