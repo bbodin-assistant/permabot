@@ -10,6 +10,7 @@ import type { Message, Change, PendingCommand, TerminalRun, Snapshot, ToolCall }
 import { getToolDefinitions, buildSystemPrompt } from "./agent/tools";
 import { makeUnifiedDiff, hashContent } from "./workspace/diff";
 import { createSettingsHtml, createChatHtml, createTerminalHtml } from "./webview/html";
+import { WorkspaceFiles } from "./workspace/files";
 import { isToolCallingUnsupported } from "./tool-support";
 import { parseTextToolCalls } from "./tool-protocol";
 
@@ -67,6 +68,7 @@ class Permabot {
   private terminal?: vscode.WebviewPanel;
   private config?: Config;
   private root?: string;
+  private workspace?: WorkspaceFiles;
   private messages: Message[] = [];
   private changes: Change[] = [];
   private commands: PendingCommand[] = [];
@@ -306,7 +308,7 @@ class Permabot {
   async acceptChange(id: string): Promise<void> {
     const proposal = this.changes.find((item) => item.id === id && item.status === "pending");
     if (!proposal) throw new Error("Pending file change was not found.");
-    const target = this.resolveWorkspacePath(proposal.path, true);
+    const target = this.workspaceFiles().resolveWorkspacePath(proposal.path, true);
     const exists = fs.existsSync(target);
     if (proposal.operation === "create") {
       if (exists) throw new Error("Cannot create file: it already exists. Ask the agent to regenerate the proposal.");
@@ -475,6 +477,11 @@ class Permabot {
     this.conversation.push({ role: "system", content: "Environment and server self-check results, verified by Permabot. Use these facts when planning work:\n" + summary });
     this.addMessage("status", summary, "muted");
   }
+  private workspaceFiles(): WorkspaceFiles {
+    if (!this.workspace) throw new Error("No workspace is open.");
+    return this.workspace;
+  }
+
   private defaultConfig(): Config {
     const settings = vscode.workspace.getConfiguration("permabot");
     return createDefaultConfig({
@@ -489,8 +496,9 @@ class Permabot {
 
   private loadConfiguration(): void {
     const folder = vscode.workspace.workspaceFolders?.[0];
-    if (!folder) { this.root = undefined; this.config = undefined; return; }
+    if (!folder) { this.root = undefined; this.workspace = undefined; this.config = undefined; return; }
     this.root = fs.realpathSync(folder.uri.fsPath);
+    this.workspace = new WorkspaceFiles(this.root);
     const configPath = path.join(this.root, ".permabot", "config.json");
     if (!fs.existsSync(configPath)) {
       this.config = undefined;
@@ -661,9 +669,9 @@ class Permabot {
     catch { return { error: "Tool arguments were not valid JSON." }; }
     try {
       switch (call.function.name) {
-        case "list_files": return { files: this.listFiles(String(args.path ?? ".")) };
-        case "read_file": return { content: this.readFile(String(args.path ?? "")) };
-        case "search_files": return { matches: this.searchFiles(String(args.query ?? "")) };
+        case "list_files": return { files: this.workspaceFiles().listFiles(String(args.path ?? ".")) };
+        case "read_file": return { content: this.workspaceFiles().readFile(String(args.path ?? "")) };
+        case "search_files": return { matches: this.workspaceFiles().searchFiles(String(args.query ?? "")) };
         case "propose_file_change": {
           const relative = String(args.path ?? "");
           const operation = args.operation;
@@ -702,93 +710,6 @@ class Permabot {
     } catch (error) {
       return { error: error instanceof Error ? error.message : String(error) };
     }
-  }
-
-  private listFiles(relative: string): string[] {
-    const base = this.resolveWorkspacePath(relative, true);
-    const result: string[] = [];
-    const visit = (dir: string) => {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (EXCLUDED.has(entry.name)) continue;
-        const absolute = path.join(dir, entry.name);
-        const relativePath = path.relative(this.root!, absolute).split(path.sep).join("/");
-        const stat = fs.lstatSync(absolute);
-        if (stat.isSymbolicLink() || this.isGitIgnored(relativePath, stat.isDirectory())) continue;
-        if (stat.isDirectory()) visit(absolute);
-        else if (stat.isFile()) result.push(relativePath);
-        if (result.length >= 2000) return;
-      }
-    };
-    visit(base);
-    return result;
-  }
-
-
-  private isGitIgnored(relativePath: string, isDirectory: boolean): boolean {
-    const ignoreFile = path.join(this.root!, ".gitignore");
-    if (!fs.existsSync(ignoreFile)) return false;
-    const patterns = fs.readFileSync(ignoreFile, "utf8").split(/\r?\n/);
-    let ignored = false;
-    for (let pattern of patterns) {
-      pattern = pattern.trim();
-      if (!pattern || pattern.startsWith("#")) continue;
-      const negate = pattern.startsWith("!");
-      if (negate) pattern = pattern.slice(1);
-      pattern = pattern.replace(/^\//, "").replace(/\/$/, "");
-      const escaped = pattern.replace(/[.*+?^$()|[\]{}]/g, (character) => "\\" + character)
-        .replace(/\*\*/g, "§§DOUBLESTAR§§").replace(/\*/g, "[^/]*")
-        .replace(/\?/g, "[^/]").replace(/§§DOUBLESTAR§§/g, ".*");
-      const expression = pattern.includes("/") ? new RegExp("^" + escaped + (isDirectory ? "(?:/.*)?$" : "$")) :
-        new RegExp("(?:^|/)" + escaped + (isDirectory ? "(?:/.*)?$" : "$"));
-      if (expression.test(relativePath)) ignored = !negate;
-    }
-    return ignored;
-  }
-
-  private readFile(relative: string): string {
-    const file = this.resolveWorkspacePath(relative, false);
-    const stat = fs.statSync(file);
-    if (!stat.isFile() || stat.size > MAX_FILE_BYTES) throw new Error("File is not a supported text file or exceeds 512 KiB.");
-    const data = fs.readFileSync(file);
-    if (data.includes(0)) throw new Error("Binary files cannot be read as text.");
-    return data.toString("utf8");
-  }
-
-  private searchFiles(query: string): Array<{ path: string; line: number; text: string }> {
-    if (!query) throw new Error("Search query must not be empty.");
-    const matches: Array<{ path: string; line: number; text: string }> = [];
-    for (const file of this.listFiles(".")) {
-      try {
-        const text = this.readFile(file);
-        text.split(/\r?\n/).forEach((line, index) => {
-          if (line.toLowerCase().includes(query.toLowerCase()) && matches.length < 200) matches.push({ path: file, line: index + 1, text: line.slice(0, 500) });
-        });
-      } catch { /* Skip binary, oversized, or unreadable files. */ }
-      if (matches.length >= 200) break;
-    }
-    return matches;
-  }
-
-  private resolveWorkspacePath(relative: string, allowMissing: boolean): string {
-    if (!this.root) throw new Error("No workspace is open.");
-    if (!relative || path.isAbsolute(relative) || path.win32.isAbsolute(relative)) throw new Error("Workspace paths must be relative.");
-    const candidate = path.resolve(this.root, relative);
-    if (candidate !== this.root && !candidate.startsWith(this.root + path.sep)) throw new Error("Path escapes the active workspace.");
-    let probe = candidate;
-    while (!fs.existsSync(probe)) {
-      const parent = path.dirname(probe);
-      if (parent === probe) break;
-      probe = parent;
-    }
-    const realProbe = fs.realpathSync(probe);
-    if (realProbe !== this.root && !realProbe.startsWith(this.root + path.sep)) throw new Error("Symbolic link resolves outside the workspace.");
-    if (!allowMissing && !fs.existsSync(candidate)) throw new Error("File does not exist.");
-    if (fs.existsSync(candidate)) {
-      const real = fs.realpathSync(candidate);
-      if (real !== this.root && !real.startsWith(this.root + path.sep)) throw new Error("Symbolic link resolves outside the workspace.");
-      return real;
-    }
-    return candidate;
   }
 
   private async executeCommand(command: string, cwd: string, run: TerminalRun): Promise<{ status: "completed" | "failed" | "cancelled"; exitCode: number | null }> {
