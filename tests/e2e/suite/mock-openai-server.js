@@ -61,7 +61,7 @@ async function startMockOpenAIServer() {
       let raw = ""; for await (const chunk of request) raw += chunk;
       const body = JSON.parse(raw || "{}");
       response.writeHead(200, { "Content-Type": "application/json" });
-      response.end(JSON.stringify({ model: body.model, capabilities: body.model === "mock-no-reasoning" ? ["completion", "tools"] : ["completion", "tools", "thinking"], details: { family: "mock", parameter_size: "test" } }));
+      response.end(JSON.stringify({ model: body.model, capabilities: body.model === "mock-no-reasoning" ? ["completion", "tools"] : ["completion", "tools", "thinking"], details: { family: "mock", parameter_size: "test", context_length: 32768 } }));
       return;
     }
     if (request.method === "GET" && request.url === "/v1/models") {
