@@ -1,0 +1,602 @@
+import * as vscode from "vscode";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import * as crypto from "node:crypto";
+import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
+
+type Config = {
+  provider: "openai-compatible";
+  baseUrl: string;
+  apiKeyEnv?: string;
+  model: string;
+  temperature?: number;
+  maxTokens?: number;
+  requestTimeoutMs?: number;
+};
+type Message = { kind: "thinking" | "final" | "user" | "status"; presentation: "muted" | "normal"; text: string };
+type Change = {
+  id: string; path: string; operation: "create" | "update" | "delete";
+  original: string | null; content: string | null; originalHash: string | null;
+  diff: string; status: "pending" | "accepted" | "rejected" | "applied" | "failed";
+  toolCallId: string; toolName: string; toolArguments: string;
+};
+type PendingCommand = {
+  id: string; command: string; cwd: string; explanation: string;
+  status: "pending" | "running" | "rejected" | "completed" | "failed" | "cancelled";
+  toolCallId: string; toolName: string; toolArguments: string;
+};
+type TerminalRun = { command: string; output: string; exitCode: number | null; status: "running" | "completed" | "failed" | "cancelled" };
+type Snapshot = { messages: Message[]; pendingChanges: Change[]; pendingCommands: PendingCommand[]; terminal: { visible: boolean; viewId: "permabot.terminal"; runs: TerminalRun[] } };
+type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
+
+const MAX_FILE_BYTES = 512 * 1024;
+const MAX_TOOL_ROUNDS = 8;
+const EXCLUDED = new Set([".git", "node_modules", ".venv", "venv", "dist", "out", ".next"]);
+
+let runtime: Permabot | undefined;
+
+export function activate(context: vscode.ExtensionContext): void {
+  runtime = new Permabot(context);
+  context.subscriptions.push(
+    vscode.commands.registerCommand("permabot.openChat", () => runtime!.openChat()),
+    vscode.commands.registerCommand("permabot.openConfiguration", () => runtime!.openConfiguration()),
+    vscode.commands.registerCommand("permabot.createConfiguration", () => runtime!.createConfiguration())
+  );
+
+  // These commands are deliberately available only in the extension host test/development mode.
+  if (context.extensionMode !== vscode.ExtensionMode.Production || process.env.PERMABOT_E2E === "1") {
+    context.subscriptions.push(
+      vscode.commands.registerCommand("permabot.testing.submitPrompt", (prompt: string) => runtime!.submitPrompt(prompt)),
+      vscode.commands.registerCommand("permabot.testing.getSnapshot", () => runtime!.snapshot()),
+      vscode.commands.registerCommand("permabot.testing.acceptChange", (id: string) => runtime!.acceptChange(id)),
+      vscode.commands.registerCommand("permabot.testing.rejectChange", (id: string) => runtime!.rejectChange(id)),
+      vscode.commands.registerCommand("permabot.testing.runCommand", (id: string) => runtime!.runCommand(id)),
+      vscode.commands.registerCommand("permabot.testing.rejectCommand", (id: string) => runtime!.rejectCommand(id))
+    );
+  }
+}
+
+export function deactivate(): void {
+  runtime?.dispose();
+  runtime = undefined;
+}
+
+class Permabot {
+  private chat?: vscode.WebviewPanel;
+  private terminal?: vscode.WebviewPanel;
+  private config?: Config;
+  private root?: string;
+  private messages: Message[] = [];
+  private changes: Change[] = [];
+  private commands: PendingCommand[] = [];
+  private runs: TerminalRun[] = [];
+  private conversation: any[] = [];
+  private busy = false;
+  private requestAbort?: AbortController;
+  private activeProcess?: ChildProcessWithoutNullStreams;
+  private readonly output = vscode.window.createOutputChannel("Permabot");
+
+  constructor(private readonly context: vscode.ExtensionContext) {}
+
+  async openChat(): Promise<void> {
+    this.loadConfiguration();
+    if (!this.chat) {
+      this.chat = vscode.window.createWebviewPanel(
+        "permabot.chat", "Permabot", vscode.ViewColumn.One,
+        { enableScripts: true, retainContextWhenHidden: true }
+      );
+      this.chat.webview.html = this.chatHtml();
+      this.chat.webview.onDidReceiveMessage((message) => this.onChatMessage(message));
+      this.chat.onDidDispose(() => { this.chat = undefined; });
+    } else {
+      this.chat.reveal(vscode.ViewColumn.One);
+    }
+    this.render();
+  }
+
+  openConfiguration(): void {
+    const folder = vscode.workspace.workspaceFolders?.[0];
+    if (!folder) {
+      void vscode.window.showErrorMessage("Open a workspace before configuring Permabot.");
+      return;
+    }
+    const uri = vscode.Uri.file(path.join(folder.uri.fsPath, ".permabot", "config.json"));
+    void vscode.workspace.openTextDocument(uri).then(
+      (document) => vscode.window.showTextDocument(document),
+      () => vscode.window.showErrorMessage("Configuration file not found. Run “Permabot: Create Configuration” first.")
+    );
+  }
+
+  async createConfiguration(): Promise<void> {
+    const folder = vscode.workspace.workspaceFolders?.[0];
+    if (!folder) { void vscode.window.showErrorMessage("Open a workspace before configuring Permabot."); return; }
+    const file = path.join(folder.uri.fsPath, ".permabot", "config.json");
+    if (fs.existsSync(file)) { void vscode.window.showInformationMessage("Permabot configuration already exists."); return; }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({
+      provider: "openai-compatible", baseUrl: "http://localhost:8000/v1",
+      apiKeyEnv: "PERMABOT_API_KEY", model: "your-model-id",
+      temperature: 0.2, maxTokens: 8192, requestTimeoutMs: 120000
+    }, null, 2) + "\n", { flag: "wx" });
+    const document = await vscode.workspace.openTextDocument(file);
+    await vscode.window.showTextDocument(document);
+  }
+
+  snapshot(): Snapshot {
+    return {
+      messages: this.messages.map((item) => ({ ...item })),
+      pendingChanges: this.changes.map(({ id, path: file, operation, diff, status }) => ({ id, path: file, operation, diff, status })),
+      pendingCommands: this.commands.map(({ id, command, status }) => ({ id, command, status })),
+      terminal: { visible: !!this.terminal, viewId: "permabot.terminal", runs: this.runs.map((run) => ({ ...run })) }
+    };
+  }
+
+  async submitPrompt(prompt: string): Promise<void> {
+    if (typeof prompt !== "string" || !prompt.trim()) throw new Error("Prompt must not be empty.");
+    if (this.busy) throw new Error("A Permabot request is already running.");
+    if (!this.chat) await this.openChat();
+    if (!this.config || !this.root) throw new Error("Permabot configuration is not available.");
+    this.busy = true;
+    this.messages.push({ kind: "user", presentation: "normal", text: prompt });
+    this.conversation.push({ role: "user", content: prompt });
+    this.messages.push({ kind: "status", presentation: "muted", text: "Thinking…" });
+    this.render();
+    this.requestAbort = new AbortController();
+    try {
+      await this.agentLoop(this.requestAbort.signal);
+    } catch (error) {
+      if (!(error instanceof Error && error.name === "AbortError")) {
+        this.addMessage("final", error instanceof Error ? error.message : String(error), "normal");
+      } else {
+        this.addMessage("status", "Generation cancelled.", "muted");
+      }
+    } finally {
+      this.busy = false;
+      this.requestAbort = undefined;
+      this.render();
+    }
+  }
+
+  async acceptChange(id: string): Promise<void> {
+    const proposal = this.changes.find((item) => item.id === id && item.status === "pending");
+    if (!proposal) throw new Error("Pending file change was not found.");
+    const target = this.resolveWorkspacePath(proposal.path, true);
+    const exists = fs.existsSync(target);
+    if (proposal.operation === "create") {
+      if (exists) throw new Error("Cannot create file: it already exists. Ask the agent to regenerate the proposal.");
+    } else {
+      if (!exists || proposal.originalHash !== this.hash(fs.readFileSync(target, "utf8"))) {
+        proposal.status = "failed";
+        this.render();
+        throw new Error("File changed after the proposal was created. Refusing to overwrite it; ask the agent to regenerate the proposal.");
+      }
+    }
+    try {
+      if (proposal.operation === "delete") fs.unlinkSync(target);
+      else {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, proposal.content ?? "", { flag: proposal.operation === "create" ? "wx" : "w" });
+      }
+      proposal.status = "applied";
+      this.addMessage("status", \`Applied \${proposal.operation} for \${proposal.path}.\`, "muted");
+    } catch (error) {
+      proposal.status = "failed";
+      throw error;
+    } finally { this.render(); }
+    this.conversation.push(
+      { role: "assistant", content: null, tool_calls: [{ id: proposal.toolCallId, type: "function", function: { name: proposal.toolName, arguments: proposal.toolArguments } }] },
+      { role: "tool", tool_call_id: proposal.toolCallId, content: JSON.stringify({ success: true, path: proposal.path, status: "applied" }) }
+    );
+    await this.resumeAgent();
+  }
+
+  async rejectChange(id: string): Promise<void> {
+    const proposal = this.changes.find((item) => item.id === id && item.status === "pending");
+    if (!proposal) throw new Error("Pending file change was not found.");
+    proposal.status = "rejected";
+    this.render();
+    this.conversation.push(
+      { role: "assistant", content: null, tool_calls: [{ id: proposal.toolCallId, type: "function", function: { name: proposal.toolName, arguments: proposal.toolArguments } }] },
+      { role: "tool", tool_call_id: proposal.toolCallId, content: JSON.stringify({ success: false, rejected: true }) }
+    );
+    await this.resumeAgent();
+  }
+
+  async runCommand(id: string): Promise<void> {
+    const proposal = this.commands.find((item) => item.id === id && item.status === "pending");
+    if (!proposal) throw new Error("Pending command was not found.");
+    const cwd = this.resolveWorkspacePath(proposal.cwd || ".", true);
+    proposal.status = "running";
+    const run: TerminalRun = { command: proposal.command, output: "", exitCode: null, status: "running" };
+    this.runs.push(run);
+    this.showTerminal();
+    this.render();
+    const result = await this.executeCommand(proposal.command, cwd, run);
+    proposal.status = result.status;
+    this.conversation.push(
+      { role: "assistant", content: null, tool_calls: [{ id: proposal.toolCallId, type: "function", function: { name: proposal.toolName, arguments: proposal.toolArguments } }] },
+      { role: "tool", tool_call_id: proposal.toolCallId, content: JSON.stringify({ ...result, output: run.output }) }
+    );
+    this.render();
+    await this.resumeAgent();
+  }
+
+  async rejectCommand(id: string): Promise<void> {
+    const proposal = this.commands.find((item) => item.id === id && item.status === "pending");
+    if (!proposal) throw new Error("Pending command was not found.");
+    proposal.status = "rejected";
+    this.render();
+    this.conversation.push(
+      { role: "assistant", content: null, tool_calls: [{ id: proposal.toolCallId, type: "function", function: { name: proposal.toolName, arguments: proposal.toolArguments } }] },
+      { role: "tool", tool_call_id: proposal.toolCallId, content: JSON.stringify({ success: false, rejected: true }) }
+    );
+    await this.resumeAgent();
+  }
+
+  dispose(): void {
+    this.requestAbort?.abort();
+    this.activeProcess?.kill();
+    this.chat?.dispose();
+    this.terminal?.dispose();
+    this.output.dispose();
+  }
+
+  private loadConfiguration(): void {
+    const folder = vscode.workspace.workspaceFolders?.[0];
+    if (!folder) { this.root = undefined; this.config = undefined; return; }
+    this.root = fs.realpathSync(folder.uri.fsPath);
+    const configPath = path.join(this.root, ".permabot", "config.json");
+    if (!fs.existsSync(configPath)) {
+      this.config = undefined;
+      this.addMessage("status", "Configuration missing. Create .permabot/config.json with “Permabot: Create Configuration”.", "muted");
+      return;
+    }
+    let parsed: Config;
+    try { parsed = JSON.parse(fs.readFileSync(configPath, "utf8")) as Config; }
+    catch (error) { throw new Error(\`Invalid .permabot/config.json: \${String(error)}\`); }
+    if (parsed.provider !== "openai-compatible" || typeof parsed.baseUrl !== "string" || !/^https?:\\/\\//i.test(parsed.baseUrl) || typeof parsed.model !== "string" || !parsed.model.trim()) {
+      throw new Error("Invalid Permabot configuration. Set provider to openai-compatible and provide a valid baseUrl and model.");
+    }
+    this.config = parsed;
+  }
+
+  private async agentLoop(signal: AbortSignal): Promise<void> {
+    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+      const result = await this.chatCompletion(signal);
+      if (result.toolCalls.length) {
+        this.conversation.push({ role: "assistant", content: result.content || null, tool_calls: result.toolCalls });
+        for (const call of result.toolCalls) {
+          const outcome = await this.handleToolCall(call);
+          if (outcome === "pending") { this.render(); return; }
+          this.conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(outcome) });
+        }
+        continue;
+      }
+      if (result.content) {
+        this.conversation.push({ role: "assistant", content: result.content });
+        this.addMessage("final", result.content, "normal");
+      }
+      return;
+    }
+    throw new Error("Agent stopped after reaching the maximum tool-call rounds.");
+  }
+
+  private async resumeAgent(): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    this.addMessage("status", "Continuing…", "muted");
+    this.requestAbort = new AbortController();
+    try { await this.agentLoop(this.requestAbort.signal); }
+    catch (error) { this.addMessage("final", error instanceof Error ? error.message : String(error), "normal"); }
+    finally { this.busy = false; this.requestAbort = undefined; this.render(); }
+  }
+
+  private async chatCompletion(signal: AbortSignal): Promise<{ content: string; toolCalls: ToolCall[] }> {
+    if (!this.config) throw new Error("Permabot is not configured. Create .permabot/config.json.");
+    const base = this.config.baseUrl.replace(/\\/+$/, "");
+    const url = base.endsWith("/v1") ? base + "/chat/completions" : base + "/v1/chat/completions";
+    const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "text/event-stream" };
+    const apiKey = this.config.apiKeyEnv ? process.env[this.config.apiKeyEnv] : undefined;
+    if (apiKey) headers.Authorization = "Bearer " + apiKey;
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    const timeout = setTimeout(() => controller.abort(), this.config.requestTimeoutMs ?? 120000);
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: "POST", headers, signal: controller.signal,
+        body: JSON.stringify({
+          model: this.config.model, messages: [{ role: "system", content: this.systemPrompt() }, ...this.conversation],
+          tools: this.toolDefinitions(), tool_choice: "auto", stream: true,
+          temperature: this.config.temperature ?? 0.2, max_tokens: this.config.maxTokens ?? 8192
+        })
+      });
+    } catch (error) {
+      if (controller.signal.aborted) throw new DOMException("Request aborted", "AbortError");
+      throw new Error(\`Could not connect to the configured model server: \${String(error)}\`);
+    } finally { clearTimeout(timeout); signal.removeEventListener("abort", abort); }
+    if (!response.ok) throw new Error(\`Model server returned HTTP \${response.status}: \${(await response.text()).slice(0, 1000)}\`);
+    if (!response.body) throw new Error("Model server returned an empty streaming response.");
+    let content = "";
+    const calls = new Map<number, ToolCall>();
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split(/\\r?\\n\\r?\\n/);
+        buffer = events.pop() ?? "";
+        for (const event of events) {
+          const data = event.split(/\\r?\\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\\n");
+          if (!data || data === "[DONE]") continue;
+          let payload: any;
+          try { payload = JSON.parse(data); } catch { continue; }
+          const delta = payload.choices?.[0]?.delta ?? {};
+          const thinking = delta.reasoning_content ?? delta.reasoning;
+          if (typeof thinking === "string" && thinking) this.addMessage("thinking", thinking, "muted");
+          if (typeof delta.content === "string" && delta.content) {
+            content += delta.content;
+            this.updateStreamingFinal(content);
+          }
+          for (const part of delta.tool_calls ?? []) {
+            const index = Number(part.index ?? 0);
+            let call = calls.get(index);
+            if (!call) {
+              call = { id: part.id ?? \`call-\${index}\`, type: "function", function: { name: "", arguments: "" } };
+              calls.set(index, call);
+            }
+            if (part.id) call.id = part.id;
+            if (part.function?.name) call.function.name += part.function.name;
+            if (part.function?.arguments) call.function.arguments += part.function.arguments;
+          }
+        }
+      }
+    } catch (error) {
+      if (signal.aborted) throw new DOMException("Request aborted", "AbortError");
+      throw error;
+    }
+    return { content, toolCalls: [...calls.values()] };
+  }
+
+  private async handleToolCall(call: ToolCall): Promise<any> {
+    let args: any;
+    try { args = JSON.parse(call.function.arguments || "{}"); }
+    catch { return { error: "Tool arguments were not valid JSON." }; }
+    try {
+      switch (call.function.name) {
+        case "list_files": return { files: this.listFiles(String(args.path ?? ".")) };
+        case "read_file": return { content: this.readFile(String(args.path ?? "")) };
+        case "search_files": return { matches: this.searchFiles(String(args.query ?? "")) };
+        case "propose_file_change": {
+          const relative = String(args.path ?? "");
+          const operation = args.operation;
+          if (!["create", "update", "delete"].includes(operation)) throw new Error("Unsupported file operation.");
+          const target = this.resolveWorkspacePath(relative, true);
+          const exists = fs.existsSync(target);
+          if (operation === "create" && exists) throw new Error("Cannot propose create: file already exists.");
+          if (operation !== "create" && !exists) throw new Error("Cannot update or delete a file that does not exist.");
+          const original = exists ? fs.readFileSync(target, "utf8") : null;
+          if (exists && Buffer.byteLength(original!, "utf8") > MAX_FILE_BYTES) throw new Error("File is too large to edit.");
+          if (typeof args.content !== "string" && operation !== "delete") throw new Error("File content must be a string.");
+          const proposed = operation === "delete" ? null : String(args.content);
+          const change: Change = {
+            id: crypto.randomUUID(), path: relative.replace(/\\\\/g, "/"), operation,
+            original, content: proposed, originalHash: original === null ? null : this.hash(original),
+            diff: this.makeDiff(relative, original, proposed), status: "pending",
+            toolCallId: call.id, toolName: call.function.name, toolArguments: call.function.arguments
+          };
+          this.changes.push(change);
+          return "pending";
+        }
+        case "propose_command": {
+          const command = String(args.command ?? "");
+          if (!command.trim()) throw new Error("Command must not be empty.");
+          const cwd = String(args.cwd ?? ".");
+          this.resolveWorkspacePath(cwd, true);
+          const pending: PendingCommand = {
+            id: crypto.randomUUID(), command, cwd, explanation: String(args.explanation ?? ""),
+            status: "pending", toolCallId: call.id, toolName: call.function.name, toolArguments: call.function.arguments
+          };
+          this.commands.push(pending);
+          return "pending";
+        }
+        default: return { error: \`Unknown tool: \${call.function.name}\` };
+      }
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  private toolDefinitions(): any[] {
+    const string = { type: "string" };
+    return [
+      { type: "function", function: { name: "list_files", description: "List workspace files under a relative directory.", parameters: { type: "object", properties: { path: string }, additionalProperties: false } } },
+      { type: "function", function: { name: "read_file", description: "Read a UTF-8 text file inside the workspace.", parameters: { type: "object", properties: { path: string }, required: ["path"], additionalProperties: false } } },
+      { type: "function", function: { name: "search_files", description: "Search workspace file names and text.", parameters: { type: "object", properties: { query: string }, required: ["query"], additionalProperties: false } } },
+      { type: "function", function: { name: "propose_file_change", description: "Propose a whole-file create, update, or delete. Never writes until user approval.", parameters: { type: "object", properties: { path: string, operation: { type: "string", enum: ["create", "update", "delete"] }, content: string }, required: ["path", "operation"], additionalProperties: false } } },
+      { type: "function", function: { name: "propose_command", description: "Propose a shell command for explicit user approval. Never executes it directly.", parameters: { type: "object", properties: { command: string, cwd: string, explanation: string }, required: ["command"], additionalProperties: false } } }
+    ];
+  }
+
+  private systemPrompt(): string {
+    return [
+      "You are Permabot, a coding agent operating only inside the active workspace.",
+      "Use list_files, read_file, and search_files to inspect the workspace when useful.",
+      "For every file write, call propose_file_change and wait for user approval; never claim it is written before approval.",
+      "For every shell command, call propose_command and wait for user approval; never execute commands yourself.",
+      "After a user approves a proposal, continue the task using the returned tool result. Be concise and report verified outcomes.",
+      "Do not access paths outside the workspace."
+    ].join("\\n");
+  }
+
+  private listFiles(relative: string): string[] {
+    const base = this.resolveWorkspacePath(relative, true);
+    const result: string[] = [];
+    const visit = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (EXCLUDED.has(entry.name)) continue;
+        const absolute = path.join(dir, entry.name);
+        const stat = fs.lstatSync(absolute);
+        if (stat.isSymbolicLink()) continue;
+        if (stat.isDirectory()) visit(absolute);
+        else if (stat.isFile()) result.push(path.relative(this.root!, absolute).split(path.sep).join("/"));
+        if (result.length >= 2000) return;
+      }
+    };
+    visit(base);
+    return result;
+  }
+
+  private readFile(relative: string): string {
+    const file = this.resolveWorkspacePath(relative, false);
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size > MAX_FILE_BYTES) throw new Error("File is not a supported text file or exceeds 512 KiB.");
+    const data = fs.readFileSync(file);
+    if (data.includes(0)) throw new Error("Binary files cannot be read as text.");
+    return data.toString("utf8");
+  }
+
+  private searchFiles(query: string): Array<{ path: string; line: number; text: string }> {
+    if (!query) throw new Error("Search query must not be empty.");
+    const matches: Array<{ path: string; line: number; text: string }> = [];
+    for (const file of this.listFiles(".")) {
+      try {
+        const text = this.readFile(file);
+        text.split(/\\r?\\n/).forEach((line, index) => {
+          if (line.toLowerCase().includes(query.toLowerCase()) && matches.length < 200) matches.push({ path: file, line: index + 1, text: line.slice(0, 500) });
+        });
+      } catch { /* Skip binary, oversized, or unreadable files. */ }
+      if (matches.length >= 200) break;
+    }
+    return matches;
+  }
+
+  private resolveWorkspacePath(relative: string, allowMissing: boolean): string {
+    if (!this.root) throw new Error("No workspace is open.");
+    if (!relative || path.isAbsolute(relative) || path.win32.isAbsolute(relative)) throw new Error("Workspace paths must be relative.");
+    const candidate = path.resolve(this.root, relative);
+    if (candidate !== this.root && !candidate.startsWith(this.root + path.sep)) throw new Error("Path escapes the active workspace.");
+    let probe = candidate;
+    while (!fs.existsSync(probe)) {
+      const parent = path.dirname(probe);
+      if (parent === probe) break;
+      probe = parent;
+    }
+    const realProbe = fs.realpathSync(probe);
+    if (realProbe !== this.root && !realProbe.startsWith(this.root + path.sep)) throw new Error("Symbolic link resolves outside the workspace.");
+    if (!allowMissing && !fs.existsSync(candidate)) throw new Error("File does not exist.");
+    if (fs.existsSync(candidate)) {
+      const real = fs.realpathSync(candidate);
+      if (real !== this.root && !real.startsWith(this.root + path.sep)) throw new Error("Symbolic link resolves outside the workspace.");
+      return real;
+    }
+    return candidate;
+  }
+
+  private makeDiff(file: string, before: string | null, after: string | null): string {
+    const oldLines = (before ?? "").replace(/\\r\\n/g, "\\n").split("\\n");
+    const newLines = (after ?? "").replace(/\\r\\n/g, "\\n").split("\\n");
+    const lines = [\`--- \${before === null ? "/dev/null" : "a/" + file}\`, \`+++ \${after === null ? "/dev/null" : "b/" + file}\`, "@@ -1," + (before === null ? 0 : oldLines.length) + " +1," + (after === null ? 0 : newLines.length) + " @@"];
+    for (const line of oldLines) if (before !== null) lines.push("-" + line);
+    for (const line of newLines) if (after !== null) lines.push("+" + line);
+    return lines.join("\\n");
+  }
+
+  private hash(value: string): string { return crypto.createHash("sha256").update(value, "utf8").digest("hex"); }
+
+  private async executeCommand(command: string, cwd: string, run: TerminalRun): Promise<{ status: "completed" | "failed"; exitCode: number | null }> {
+    return await new Promise((resolve) => {
+      let settled = false;
+      const finish = (status: "completed" | "failed", code: number | null) => {
+        if (settled) return;
+        settled = true;
+        run.status = status;
+        run.exitCode = code;
+        this.activeProcess = undefined;
+        this.render();
+        resolve({ status, exitCode: code });
+      };
+      try {
+        const child = spawn(command, { cwd, shell: true, windowsHide: true });
+        this.activeProcess = child;
+        child.stdout.on("data", (chunk: Buffer) => { run.output += chunk.toString(); this.renderTerminal(); });
+        child.stderr.on("data", (chunk: Buffer) => { run.output += chunk.toString(); this.renderTerminal(); });
+        child.on("error", (error) => { run.output += error.message; finish("failed", null); });
+        child.on("close", (code, signal) => {
+          if (signal) finish("failed", code);
+          else finish(code === 0 ? "completed" : "failed", code);
+        });
+      } catch (error) { run.output += String(error); finish("failed", null); }
+    });
+  }
+
+  private showTerminal(): void {
+    if (!this.terminal) {
+      this.terminal = vscode.window.createWebviewPanel("permabot.terminal", "Permabot Terminal", vscode.ViewColumn.Beside, { enableScripts: true, retainContextWhenHidden: true });
+      this.terminal.webview.html = this.terminalHtml();
+      this.terminal.onDidDispose(() => { this.terminal = undefined; });
+    } else this.terminal.reveal(vscode.ViewColumn.Beside);
+    this.renderTerminal();
+  }
+
+  private async onChatMessage(message: any): Promise<void> {
+    try {
+      if (message.type === "submit") await this.submitPrompt(String(message.prompt ?? ""));
+      else if (message.type === "accept") await this.acceptChange(String(message.id));
+      else if (message.type === "reject") await this.rejectChange(String(message.id));
+      else if (message.type === "run") await this.runCommand(String(message.id));
+      else if (message.type === "rejectCommand") await this.rejectCommand(String(message.id));
+      else if (message.type === "cancel") this.requestAbort?.abort();
+    } catch (error) { this.addMessage("status", error instanceof Error ? error.message : String(error), "muted"); }
+  }
+
+  private addMessage(kind: Message["kind"], text: string, presentation: Message["presentation"]): void {
+    this.messages.push({ kind, text, presentation });
+    this.render();
+  }
+
+  private updateStreamingFinal(text: string): void {
+    const last = this.messages[this.messages.length - 1];
+    if (last?.kind === "final" && last.presentation === "normal" && last.text.startsWith("__streaming__")) last.text = text;
+    else this.messages.push({ kind: "final", presentation: "normal", text: "__streaming__" + text });
+    const current = this.messages[this.messages.length - 1];
+    if (current.text.startsWith("__streaming__")) current.text = text;
+    this.render();
+  }
+
+  private render(): void {
+    if (this.chat) void this.chat.webview.postMessage({ type: "state", state: this.snapshot() });
+    this.renderTerminal();
+  }
+
+  private renderTerminal(): void {
+    if (this.terminal) void this.terminal.webview.postMessage({ type: "state", runs: this.runs });
+  }
+
+  private chatHtml(): string {
+    const nonce = crypto.randomBytes(16).toString("hex");
+    return \`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-\${nonce}'; script-src 'nonce-\${nonce}';"><meta name="viewport" content="width=device-width, initial-scale=1"><style nonce="\${nonce}">
+      body{font-family:var(--vscode-font-family);color:var(--vscode-foreground);padding:10px}#messages{display:flex;flex-direction:column;gap:10px}.message{white-space:pre-wrap;overflow-wrap:anywhere}.thinking,.status{color:var(--vscode-descriptionForeground);font-size:.92em}.user{font-weight:600}.pending{border:1px solid var(--vscode-panel-border);padding:10px;margin:12px 0;border-radius:4px}.diff,pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--vscode-textCodeBlock-background);padding:8px;max-height:300px;overflow:auto}.actions{display:flex;gap:8px;margin-top:8px}button{color:var(--vscode-button-foreground);background:var(--vscode-button-background);border:0;padding:5px 10px;cursor:pointer}button.secondary{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)}textarea{box-sizing:border-box;width:100%;min-height:70px;margin-top:12px;color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border);padding:8px}#send{margin-top:6px}</style></head><body>
+      <div id="messages"></div><div id="pending"></div><textarea id="prompt" placeholder="Ask Permabot to work in this workspace…"></textarea><div class="actions"><button id="send">Send</button><button class="secondary" id="cancel">Cancel</button></div>
+      <script nonce="\${nonce}">
+      const vscode=acquireVsCodeApi();let state={};
+      const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+      function render(s){state=s;document.getElementById("messages").innerHTML=(s.messages||[]).map(m=>'<div class="message '+esc(m.kind)+'">'+esc(m.text)+'</div>').join("");
+      document.getElementById("pending").innerHTML=[...(s.pendingChanges||[]).filter(x=>x.status==="pending").map(x=>'<section class="pending"><b>'+esc(x.operation)+' '+esc(x.path)+'</b><pre class="diff">'+esc(x.diff)+'</pre><div class="actions"><button data-action="accept" data-id="'+esc(x.id)+'">Accept</button><button class="secondary" data-action="reject" data-id="'+esc(x.id)+'">Reject</button></div></section>'),...(s.pendingCommands||[]).filter(x=>x.status==="pending").map(x=>'<section class="pending"><b>Pending command</b><pre>'+esc(x.command)+'</pre><div>'+esc(x.explanation||"")+'</div><div class="actions"><button data-action="run" data-id="'+esc(x.id)+'">Run</button><button class="secondary" data-action="rejectCommand" data-id="'+esc(x.id)+'">Reject</button></div></section>')].join("");}
+      document.getElementById("send").onclick=()=>{const p=document.getElementById("prompt");if(p.value.trim()){vscode.postMessage({type:"submit",prompt:p.value});p.value="";}};
+      document.getElementById("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();document.getElementById("send").click();}});
+      document.getElementById("cancel").onclick=()=>vscode.postMessage({type:"cancel"});
+      document.getElementById("pending").onclick=e=>{const b=e.target.closest("button[data-action]");if(b)vscode.postMessage({type:b.dataset.action,id:b.dataset.id});};
+      window.addEventListener("message",e=>{if(e.data.type==="state")render(e.data.state);});
+      </script></body></html>\`;
+  }
+
+  private terminalHtml(): string {
+    const nonce = crypto.randomBytes(16).toString("hex");
+    return \`<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-\${nonce}'; script-src 'nonce-\${nonce}';"><style nonce="\${nonce}">body{font-family:var(--vscode-editor-font-family);color:var(--vscode-foreground);padding:12px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--vscode-textCodeBlock-background);padding:10px}.status{color:var(--vscode-descriptionForeground)}</style></head><body><h3>Permabot Terminal</h3><div id="runs"></div><script nonce="\${nonce}">const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));window.addEventListener("message",e=>{if(e.data.type==="state")document.getElementById("runs").innerHTML=e.data.runs.map(r=>'<h4>'+esc(r.command)+' — '+esc(r.status)+' (exit '+esc(r.exitCode)+')</h4><pre>'+esc(r.output)+'</pre>').join("");});</script></body></html>\`;
+  }
+}
