@@ -47,8 +47,13 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("permabot.openChat", () => runtime!.openChat()),
     vscode.commands.registerCommand("permabot.openConfiguration", () => runtime!.openConfiguration()),
     vscode.commands.registerCommand("permabot.createConfiguration", () => runtime!.createConfiguration()),
-    vscode.commands.registerCommand("permabot.stopCommand", () => runtime!.stopCommand())
+    vscode.commands.registerCommand("permabot.stopCommand", () => runtime!.stopCommand()),
+    vscode.commands.registerCommand("permabot.checkForUpdates", () => runtime!.checkForUpdates(true))
   );
+
+  // Check once after startup; updates are always confirmed before installation.
+  const updateTimer = setTimeout(() => { void runtime?.checkForUpdates(false); }, 10000);
+  context.subscriptions.push({ dispose: () => clearTimeout(updateTimer) });
 
   // These commands are deliberately available only in the extension host test/development mode.
   if (context.extensionMode !== vscode.ExtensionMode.Production || process.env.PERMABOT_E2E === "1") {
@@ -87,6 +92,81 @@ class Permabot {
   private readonly output = vscode.window.createOutputChannel("Permabot");
 
   constructor(private readonly context: vscode.ExtensionContext) {}
+
+  async checkForUpdates(manual: boolean): Promise<void> {
+    const enabled = vscode.workspace.getConfiguration("permabot.updates").get<boolean>("enabled", true);
+    if (!enabled && !manual) return;
+    const currentVersion = String(this.context.extension.packageJSON.version ?? "0.0.0");
+    const apiUrl = "https://api.github.com/repos/bbodin-assistant/permabot/releases/latest";
+    try {
+      const response = await fetch(apiUrl, {
+        headers: { Accept: "application/vnd.github+json", "User-Agent": "Permabot-VSCode-Extension" }
+      });
+      if (response.status === 404) {
+        if (manual) void vscode.window.showInformationMessage("No Permabot release has been published yet.");
+        return;
+      }
+      if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}.`);
+      const release = await response.json() as {
+        tag_name?: string;
+        draft?: boolean;
+        prerelease?: boolean;
+        html_url?: string;
+        assets?: Array<{ name?: string; browser_download_url?: string; size?: number }>;
+      };
+      const latestVersion = String(release.tag_name ?? "").replace(/^v/, "");
+      if (release.draft || release.prerelease || !latestVersion || this.compareVersions(latestVersion, currentVersion) <= 0) {
+        if (manual) void vscode.window.showInformationMessage(`Permabot is up to date (v${currentVersion}).`);
+        return;
+      }
+      const asset = release.assets?.find((item) =>
+        item.name === `permabot-${latestVersion}.vsix` && typeof item.browser_download_url === "string"
+      );
+      if (!asset?.browser_download_url) {
+        if (manual) void vscode.window.showWarningMessage(`Permabot v${latestVersion} is published, but its VSIX package is not attached yet.`);
+        return;
+      }
+      const choice = await vscode.window.showInformationMessage(
+        `Permabot v${latestVersion} is available (currently v${currentVersion}).`,
+        "Install Update", "View Release", "Later"
+      );
+      if (choice === "View Release" && release.html_url) {
+        await vscode.env.openExternal(vscode.Uri.parse(release.html_url));
+        return;
+      }
+      if (choice !== "Install Update") return;
+
+      const download = await fetch(asset.browser_download_url, {
+        headers: { "User-Agent": "Permabot-VSCode-Extension" }
+      });
+      if (!download.ok) throw new Error(`Could not download update (HTTP ${download.status}).`);
+      const bytes = Buffer.from(await download.arrayBuffer());
+      if (asset.size && bytes.byteLength !== asset.size) throw new Error("Downloaded VSIX size does not match the GitHub release asset.");
+      const tempFile = path.join(require("node:os").tmpdir(), `permabot-${latestVersion}-${crypto.randomUUID()}.vsix`);
+      await fs.promises.writeFile(tempFile, bytes, { flag: "wx" });
+      try {
+        await vscode.commands.executeCommand("workbench.extensions.installExtension", vscode.Uri.file(tempFile));
+      } catch (error) {
+        await fs.promises.rm(tempFile, { force: true });
+        throw error;
+      }
+      void vscode.window.showInformationMessage(`Permabot v${latestVersion} was passed to VS Code for installation. Reload the window if prompted.`);
+    } catch (error) {
+      this.output.appendLine(`Update check failed: ${error instanceof Error ? error.message : String(error)}`);
+      if (manual) void vscode.window.showErrorMessage(`Permabot update check failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private compareVersions(left: string, right: string): number {
+    const parse = (value: string) => value.split(/[.+-]/, 1)[0].split(".").map((part) => Number.parseInt(part, 10) || 0);
+    const a = parse(left);
+    const b = parse(right);
+    for (let index = 0; index < Math.max(a.length, b.length); index++) {
+      const difference = (a[index] ?? 0) - (b[index] ?? 0);
+      if (difference !== 0) return difference > 0 ? 1 : -1;
+    }
+    return 0;
+  }
 
   async openChat(): Promise<void> {
     try {
