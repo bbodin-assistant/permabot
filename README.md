@@ -1,0 +1,46 @@
+# Permabot
+
+Permabot is a local-first VS Code coding assistant. It connects directly to an OpenAI Chat Completions-compatible server and requires approval before applying file changes or running shell commands.
+
+## Development
+
+Requirements: Node.js 20+, npm, and Visual Studio Code 1.90+.
+
+```sh
+npm install
+npm run compile
+```
+
+Open this repository in VS Code and run **Permabot: Open Chat** from the Command Palette.
+
+Create `.permabot/config.json` in the workspace with **Permabot: Create Configuration**:
+
+```json
+{
+  "provider": "openai-compatible",
+  "baseUrl": "http://localhost:8000/v1",
+  "apiKeyEnv": "PERMABOT_API_KEY",
+  "model": "your-model-id",
+  "temperature": 0.2,
+  "maxTokens": 8192,
+  "requestTimeoutMs": 120000
+}
+```
+
+Set the API key in the environment variable named by `apiKeyEnv`; the key is not stored in the configuration file.
+
+## End-to-end test
+
+The deterministic VS Code integration test starts a local mock model server and asks Permabot to create and run a Fibonacci program:
+
+```sh
+npm run compile
+npm --prefix tests/e2e install
+npm --prefix tests/e2e test
+```
+
+The test verifies streamed reasoning/final output, approval-gated file creation, approval-gated command execution, and separate terminal output. GitHub Actions runs this scenario on pushes to `main` and pull requests.
+
+## Current prototype
+
+The first prototype implements the core chat/agent path, OpenAI-compatible SSE streaming, workspace read tools, whole-file change proposals, stale-file checks, command approval, and a dedicated terminal webview. See [SPEC.md](SPEC.md) for the MVP contract.
