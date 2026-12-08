@@ -1,6 +1,6 @@
 # Permabot E2E use-case tests
 
-This is a test-only addition. It does not implement the Permabot VS Code extension.
+This suite exercises the Permabot VS Code extension against a deterministic local mock OpenAI-compatible server.
 
 ## Covered use case
 
@@ -22,7 +22,7 @@ The mock server is deterministic. It does not call an external model and require
 
 From this directory, run npm install followed by npm test.
 
-Until the VS Code extension manifest exists at the repository root, the launcher reports a skip. Once the extension is implemented, it launches the actual extension in an isolated VS Code instance and runs the suite.
+The root extension is compiled first by CI. The launcher fails if the extension manifest or compiled entry point is missing; a missing implementation is never treated as a successful skip.
 
 ## Extension testability contract
 
@@ -73,10 +73,6 @@ The permabot.testing.getSnapshot command returns an object matching this shape:
     }
 
 The snapshot is read-only. Actions must go through the approval commands above.
-
-## CI behavior before implementation
-
-GitHub Actions installs the isolated test dependencies and invokes the launcher. If the root extension manifest is not present yet, the E2E job reports a successful skip rather than pretending that the extension was tested. As soon as a VS Code extension manifest with engines.vscode is added at the repository root, the same job launches VS Code and runs the actual use case.
 
 ## Notes
 
