@@ -317,11 +317,21 @@ class Permabot {
         })
       });
     } catch (error) {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", abort);
       if (controller.signal.aborted) throw new DOMException("Request aborted", "AbortError");
       throw new Error(`Could not connect to the configured model server: ${String(error)}`);
-    } finally { clearTimeout(timeout); signal.removeEventListener("abort", abort); }
-    if (!response.ok) throw new Error(`Model server returned HTTP ${response.status}: ${(await response.text()).slice(0, 1000)}`);
-    if (!response.body) throw new Error("Model server returned an empty streaming response.");
+    }
+    if (!response.ok) {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", abort);
+      throw new Error(`Model server returned HTTP ${response.status}: ${(await response.text()).slice(0, 1000)}`);
+    }
+    if (!response.body) {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", abort);
+      throw new Error("Model server returned an empty streaming response.");
+    }
     let content = "";
     const calls = new Map<number, ToolCall>();
     const reader = response.body.getReader();
@@ -360,8 +370,11 @@ class Permabot {
         }
       }
     } catch (error) {
-      if (signal.aborted) throw new DOMException("Request aborted", "AbortError");
+      if (signal.aborted || controller.signal.aborted) throw new DOMException("Request aborted", "AbortError");
       throw error;
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", abort);
     }
     return { content, toolCalls: [...calls.values()] };
   }
