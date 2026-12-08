@@ -14,7 +14,7 @@ The deterministic Fibonacci scenario verifies the intended end-to-end workflow:
 6. Receive a proposed shell command.
 7. Verify the command has not run before approval.
 8. Approve the command and verify its output appears in the separate Permabot terminal area.
-9. Verify thinking and final answer content are represented separately.
+9. Verify thinking and final answer content are represented separately, including their muted/normal presentation styles.
 
 The mock server is deterministic. It does not call an external model and requires no credentials.
 
@@ -45,6 +45,7 @@ The permabot.testing.getSnapshot command returns an object matching this shape:
     interface PermabotTestSnapshot {
       messages: Array<{
         kind: "thinking" | "final" | "user" | "status";
+        presentation: "muted" | "normal";
         text: string;
       }>;
       pendingChanges: Array<{
@@ -60,6 +61,8 @@ The permabot.testing.getSnapshot command returns an object matching this shape:
         status: "pending" | "running" | "rejected" | "completed" | "failed" | "cancelled";
       }>;
       terminal: {
+        visible: boolean;
+        viewId: "permabot.terminal";
         runs: Array<{
           command: string;
           output: string;
