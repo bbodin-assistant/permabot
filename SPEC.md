@@ -61,7 +61,19 @@ Display timestamps for sent and received messages. Tool activity entries must al
 - Inspect the selected model before the first chat request after startup or a model change. Send `reasoning_effort` only when model support is confirmed and the server has not rejected the parameter.
 - Audit model-list and model-detail requests/responses without logging credentials.
 
-## 5. Streaming, request transparency, and validation\n\n- Stream provider response deltas into the chat as they arrive; update the visible message incrementally rather than waiting for the completed response.\n- Render provider-supplied reasoning deltas live in a separate muted Model notes block. Keep it expanded while reasoning is arriving, then collapse it automatically when the first final-answer content delta arrives. The user can reopen it.\n- Do not fabricate, infer, or expose hidden model reasoning. Show only reasoning fields actually returned by the configured server.\n- Before each model request, retain the exact serialized JSON request body, including system prompt, full conversation, tool definitions, model and generation parameters. Display it as a timestamped, clickable expandable LLM request block in the transcript. Include endpoint and request headers but redact authorization credentials.\n- Preserve request blocks in session history so users can inspect what was sent after switching sessions or restarting VS Code.\n- Validate all tool payloads before dispatch: complete protocol envelope, valid JSON, known tool name, object arguments, required fields and field types. No partial or malformed payload may execute.\n- If the text tool protocol is malformed, suppress the raw marker, record the validation failure, and perform at most one bounded format-correction retry with explicit feedback. If the retry is invalid, stop and state that no action was taken.\n- For schema-invalid native or text tool arguments, return a structured validation error to the model for correction; never execute the invalid call.\n- Record validation failures, retry attempts, and outcomes in the visible audit trail.\n\n## 6. Thinking and reasoning effort
+## 5. Streaming, request transparency, and validation
+
+- Stream provider response deltas into the chat as they arrive; update the visible message incrementally rather than waiting for the completed response.
+- Render provider-supplied reasoning deltas live in a separate muted Model notes block. Keep it expanded while reasoning is arriving, then collapse it automatically when the first final-answer content delta arrives. The user can reopen it.
+- Do not fabricate, infer, or expose hidden model reasoning. Show only reasoning fields actually returned by the configured server.
+- Before each model request, retain the exact serialized JSON request body, including system prompt, full conversation, tool definitions, model and generation parameters. Display it as a timestamped, clickable expandable LLM request block in the transcript. Include endpoint and request headers but redact authorization credentials.
+- Preserve request blocks in session history so users can inspect what was sent after switching sessions or restarting VS Code.
+- Validate all tool payloads before dispatch: complete protocol envelope, valid JSON, known tool name, object arguments, required fields and field types. No partial or malformed payload may execute.
+- If the text tool protocol is malformed, suppress the raw marker, record the validation failure, and perform at most one bounded format-correction retry with explicit feedback. If the retry is invalid, stop and state that no action was taken.
+- For schema-invalid native or text tool arguments, return a structured validation error to the model for correction; never execute the invalid call.
+- Record validation failures, retry attempts, and outcomes in the visible audit trail.
+
+## 6. Thinking and reasoning effort
 
 - Render provider-supplied reasoning content separately from final answers in a muted, expandable section.
 - Do not fabricate, infer, or expose hidden model reasoning. Show only reasoning fields actually returned by the configured server.
@@ -198,7 +210,9 @@ Never store or log API key values. Validate settings and report unsupported serv
 
 - Chat transcript with timestamped user, assistant, thinking, status, and activity entries.
 - Persistent composer pinned to the bottom.
-- Live provider-supplied thinking/model notes, expanded while arriving and collapsed when final output begins.\n- Timestamped expandable LLM request blocks containing the exact serialized request body, with credentials redacted.\n- Visible tool-format validation, bounded repair retries, and validation audit records.
+- Live provider-supplied thinking/model notes, expanded while arriving and collapsed when final output begins.
+- Timestamped expandable LLM request blocks containing the exact serialized request body, with credentials redacted.
+- Visible tool-format validation, bounded repair retries, and validation audit records.
 - Live status text.
 - Session selector and create/rename/delete session controls.
 - Auditable activity timeline with filters/details where practical.
@@ -240,7 +254,11 @@ Never store or log API key values. Validate settings and report unsupported serv
 9. `echo toto` is proposed, approved, executed, and reported with verifiable output/exit status; if not approved, it is not run.
 10. The activity log shows exact command, cwd, process state, stdout, stderr, exit code, and timestamps.
 11. Thinking content is expandable when the provider supplies it; otherwise a truthful activity indicator is shown.
-12. Model selection comes from `/v1/models`; selected-model details are displayed, and reasoning effort is available and sent only when the model explicitly advertises support.\n13. Assistant output streams incrementally; provider reasoning is visible live and auto-collapses when final output begins.\n14. Every LLM request is inspectable through a timestamped expandable transcript block containing the exact request JSON body with credentials redacted.\n15. Malformed tool payloads are validated and rejected before dispatch, followed by at most one corrective retry; invalid tool arguments are schema-checked before any workspace action.\n16. The specification remains the source of truth for all transparency and safety behaviours.
+12. Model selection comes from `/v1/models`; selected-model details are displayed, and reasoning effort is available and sent only when the model explicitly advertises support.
+13. Assistant output streams incrementally; provider reasoning is visible live and auto-collapses when final output begins.
+14. Every LLM request is inspectable through a timestamped expandable transcript block containing the exact request JSON body with credentials redacted.
+15. Malformed tool payloads are validated and rejected before dispatch, followed by at most one corrective retry; invalid tool arguments are schema-checked before any workspace action.
+16. The specification remains the source of truth for all transparency and safety behaviours.
 13. All previous Permabot requirements remain: safe workspace boundaries, diff previews, stale-file protection, explicit approvals, terminal streaming, cancellation, self-check, update checker, and tool-less server fallback.
 14. This specification is the contract: implementation and tests must be updated whenever requirements change.
 
