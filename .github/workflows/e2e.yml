@@ -32,6 +32,9 @@ jobs:
       - name: Compile extension
         run: npm run compile
 
+      - name: Validate VSIX packaging
+        run: npx vsce package --out /tmp/permabot-ci.vsix
+
       - name: Install E2E dependencies
         working-directory: tests/e2e
         run: npm install --no-audit --no-fund
