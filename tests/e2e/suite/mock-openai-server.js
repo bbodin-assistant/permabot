@@ -158,7 +158,7 @@ async function startMockOpenAIServer() {
 
     if (requestCount === 5) {
       sseResponse(response, [
-        textChunk({ content: "I ran echo toto successfully." }),
+        textChunk({ content: "permabot_tool> list_files path=." }),
         { id: "mock-chat-completion", object: "chat.completion.chunk", created: 1, model: "mock-coder",
           choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }
       ]);
@@ -167,9 +167,17 @@ async function startMockOpenAIServer() {
 
     if (requestCount === 6) {
       sseResponse(response, [
-        textChunk({ content: "The approved command completed with exit code 0 and printed toto." }),
+        textChunk({ content: "I ran echo toto successfully." }),
         { id: "mock-chat-completion", object: "chat.completion.chunk", created: 1, model: "mock-coder",
           choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }
+      ]);
+      return;
+    }
+
+    if (requestCount === 7) {
+      sseResponse(response, [
+        textChunk({ content: "The approved command completed with exit code 0 and printed toto." }),
+        { id: "mock-chat-completion", object: "chat.completion.chunk", created: 1, model: "mock-coder", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }
       ]);
       return;
     }
