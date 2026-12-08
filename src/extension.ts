@@ -89,6 +89,7 @@ class Permabot {
   private sessions: any[] = [];
   private activeSessionId = "";
   private audit: any[] = [];
+  private persistPromise: Promise<void> = Promise.resolve();
 
   constructor(private readonly context: vscode.ExtensionContext) {
     const saved = context.workspaceState.get<any>("permabot.sessions.v1");
@@ -124,7 +125,7 @@ class Permabot {
     if (!this.activeSessionId) return;
     const session = this.sessions.find(item => item.id === this.activeSessionId);
     if (session) Object.assign(session, { updatedAt: new Date().toISOString(), messages: this.messages, conversation: this.conversation, changes: this.changes, commands: this.commands, runs: this.runs, audit: this.audit });
-    void this.context.workspaceState.update("permabot.sessions.v1", { version: 1, activeSessionId: this.activeSessionId, sessions: this.sessions });
+    this.persistPromise = this.context.workspaceState.update("permabot.sessions.v1", { version: 1, activeSessionId: this.activeSessionId, sessions: this.sessions });
   }
 
   private recordAudit(category: string, action: string, details: string, status = "completed"): void {
@@ -312,7 +313,7 @@ class Permabot {
 
   testingNewSession(): void { this.createSession(); this.render(); }
   testingSwitchSession(id: string): void { const selected=this.sessions.find(item=>item.id===id); if(selected){this.persistSessions();this.loadSession(selected);this.render();} }
-  testingReloadSessions(): void { const saved=this.context.workspaceState.get<any>("permabot.sessions.v1"); if(saved&&Array.isArray(saved.sessions)){this.sessions=saved.sessions;const selected=this.sessions.find(item=>item.id===saved.activeSessionId)??this.sessions[0];if(selected)this.loadSession(selected);this.render();} }
+  async testingReloadSessions(): Promise<void> { await this.persistPromise; const saved=this.context.workspaceState.get<any>("permabot.sessions.v1"); if(saved&&Array.isArray(saved.sessions)){this.sessions=saved.sessions;const selected=this.sessions.find(item=>item.id===saved.activeSessionId)??this.sessions[0];if(selected)this.loadSession(selected);this.render();} }
 
   snapshot(): Snapshot {
     return {
