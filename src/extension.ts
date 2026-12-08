@@ -900,7 +900,7 @@ class Permabot {
       try {
         const child = spawn(command, { cwd, shell: true, windowsHide: true });
         this.activeProcess = child;
-        child.once("spawn", () => { run.status = "running"; run.startedAt = new Date().toISOString(); this.recordAudit("Command", "Process spawned", JSON.stringify({command,cwd,startedAt:run.startedAt}), "running"); this.render(); });
+        child.once("spawn", () => { run.status = "running"; run.startedAt = new Date().toISOString(); this.setStatus("Running command: " + command); this.recordAudit("Command", "Process spawned", JSON.stringify({command,cwd,startedAt:run.startedAt}), "running"); this.render(); });
         this.cancelRequested = false;
         child.stdout.on("data", (chunk: Buffer) => { const value=chunk.toString(); run.stdout=(run.stdout??"")+value; run.output += value; this.renderTerminal(); });
         child.stderr.on("data", (chunk: Buffer) => { const value=chunk.toString(); run.stderr=(run.stderr??"")+value; run.output += value; this.renderTerminal(); });
