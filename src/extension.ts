@@ -82,8 +82,52 @@ class Permabot {
   private activeProcess?: ChildProcessWithoutNullStreams;
   private cancelRequested = false;
   private readonly output = vscode.window.createOutputChannel("Permabot");
+  private sessions: any[] = [];
+  private activeSessionId = "";
+  private audit: any[] = [];
 
-  constructor(private readonly context: vscode.ExtensionContext) {}
+  constructor(private readonly context: vscode.ExtensionContext) {
+    const saved = context.globalState.get<any>("permabot.sessions.v1");
+    if (saved && Array.isArray(saved.sessions) && saved.sessions.length) {
+      this.sessions = saved.sessions;
+      const active = this.sessions.find(item => item.id === saved.activeSessionId) ?? this.sessions[0];
+      this.loadSession(active);
+    } else this.createSession();
+  }
+
+  private createSession(title = "New chat"): void {
+    const now = new Date().toISOString();
+    const session = { id: crypto.randomUUID(), title, createdAt: now, updatedAt: now, messages: [], conversation: [], changes: [], commands: [], runs: [], audit: [] };
+    this.sessions.push(session);
+    this.loadSession(session);
+    this.persistSessions();
+  }
+
+  private loadSession(session: any): void {
+    this.activeSessionId = session.id;
+    this.messages = session.messages ?? [];
+    this.conversation = session.conversation ?? [];
+    this.changes = session.changes ?? [];
+    this.commands = session.commands ?? [];
+    this.runs = session.runs ?? [];
+    this.audit = session.audit ?? [];
+    this.streamingMessage = undefined;
+    this.statusText = "Ready";
+  }
+
+  private persistSessions(): void {
+    if (!this.activeSessionId) return;
+    const session = this.sessions.find(item => item.id === this.activeSessionId);
+    if (session) Object.assign(session, { updatedAt: new Date().toISOString(), messages: this.messages, conversation: this.conversation, changes: this.changes, commands: this.commands, runs: this.runs, audit: this.audit });
+    void this.context.globalState.update("permabot.sessions.v1", { version: 1, activeSessionId: this.activeSessionId, sessions: this.sessions });
+  }
+
+  private recordAudit(category: string, action: string, details: string, status = "completed"): void {
+    const timestamp = new Date().toISOString();
+    this.audit.push({ id: crypto.randomUUID(), timestamp, category, action, details, status });
+    this.addMessage("status", "[" + new Date(timestamp).toLocaleString() + "] " + category + ": " + action + " — " + details + " (" + status + ")", "muted");
+    this.persistSessions();
+  }
 
   async checkForUpdates(manual: boolean): Promise<void> {
     const enabled = vscode.workspace.getConfiguration("permabot.updates").get<boolean>("enabled", true);
@@ -264,6 +308,7 @@ class Permabot {
   snapshot(): Snapshot {
     return {
       messages: this.messages.map((item) => ({ ...item })),
+      sessions: this.sessions.map(({id,title,createdAt,updatedAt})=>({id,title,createdAt,updatedAt})), activeSessionId: this.activeSessionId, audit: this.audit.map(item=>({...item})),
       statusText: this.statusText,
       pendingChanges: this.changes.map(({ id, path: file, operation, diff, status }) => ({ id, path: file, operation, diff, status })),
       pendingCommands: this.commands.map(({ id, command, status }) => ({ id, command, status })),
@@ -281,9 +326,9 @@ class Permabot {
     this.busy = true;
     this.setStatus("Sending prompt to model server…");
     this.streamingMessage = undefined;
-    this.messages.push({ kind: "user", presentation: "normal", text: prompt });
+    this.messages.push({ id: crypto.randomUUID(), timestamp: new Date().toISOString(), kind: "user", presentation: "normal", text: prompt });
     this.conversation.push({ role: "user", content: prompt });
-    this.messages.push({ kind: "status", presentation: "muted", text: "Thinking…" });
+    this.messages.push({ id: crypto.randomUUID(), timestamp: new Date().toISOString(), kind: "status", presentation: "muted", text: "Thinking…" });
     this.render();
     this.requestAbort = new AbortController();
     try {
@@ -800,6 +845,10 @@ class Permabot {
   private async onChatMessage(message: any): Promise<void> {
     try {
       if (message.type === "ready") { this.render(); return; }
+      if (message.type === "newSession") { this.createSession(); this.render(); return; }
+      if (message.type === "switchSession") { const selected=this.sessions.find(x=>x.id===String(message.id)); if(selected)this.loadSession(selected); this.render(); return; }
+      if (message.type === "renameSession") { const active=this.sessions.find(x=>x.id===this.activeSessionId); if(active&&String(message.title||"").trim())active.title=String(message.title).trim().slice(0,80); this.persistSessions(); this.render(); return; }
+      if (message.type === "deleteSession") { if(this.sessions.length>1){this.sessions=this.sessions.filter(x=>x.id!==this.activeSessionId);this.loadSession(this.sessions[0]);}else this.createSession();this.persistSessions();this.render();return; }
       if (message.type === "submit") await this.submitPrompt(String(message.prompt ?? ""));
       else if (message.type === "settings") await this.openSettings();
       else if (message.type === "updates") await this.checkForUpdates(true);
@@ -820,13 +869,14 @@ class Permabot {
   }
 
   private addMessage(kind: Message["kind"], text: string, presentation: Message["presentation"]): void {
-    this.messages.push({ kind, text, presentation });
+    this.messages.push({ id: crypto.randomUUID(), timestamp: new Date().toISOString(), kind, text, presentation });
+    this.persistSessions();
     this.render();
   }
 
   private updateStreamingFinal(text: string): void {
     if (!this.streamingMessage) {
-      this.streamingMessage = { kind: "final", presentation: "normal", text };
+      this.streamingMessage = { id: crypto.randomUUID(), timestamp: new Date().toISOString(), kind: "final", presentation: "normal", text };
       this.messages.push(this.streamingMessage);
     } else {
       this.streamingMessage.text = text;
@@ -835,6 +885,7 @@ class Permabot {
   }
 
   private render(): void {
+    this.persistSessions();
     if (this.chatView) void this.chatView.webview.postMessage({ type: "state", state: this.snapshot() });
     if (this.chat) void this.chat.webview.postMessage({ type: "state", state: this.snapshot() });
     this.renderTerminal();
