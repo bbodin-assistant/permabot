@@ -608,6 +608,7 @@ class Permabot {
           }
           const id = crypto.randomUUID();
           this.commands.push({ id, command: explicitCommand, cwd: ".", explanation: "Prepared from your explicit request. Review the command before running it.", status: "pending", toolCallId: "manual:" + id, toolName: "propose_command", toolArguments: JSON.stringify({ command: explicitCommand, cwd: "." }) });
+          this.recordAudit("Command", "Command proposed", JSON.stringify({command:explicitCommand,cwd:"."}), "pending approval");
           this.setStatus("Waiting for your approval to run: " + explicitCommand);
           this.render();
           return;
