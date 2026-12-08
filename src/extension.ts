@@ -608,6 +608,19 @@ class Permabot {
         }
       }
       if (result.toolCalls.length) {
+        const latestPrompt = [...this.messages].reverse().find(message => message.kind === "user")?.text ?? "";
+        const requiresWorkspaceAction = /\b(file|folder|directory|workspace|code|project|repository|repo|read|open|list|search|find|inspect|show|edit|change|create|delete|write|run|execute|command|test|build|install|git|terminal)\b/i.test(latestPrompt);
+        if (!requiresWorkspaceAction) {
+          this.recordAudit("Policy", "Irrelevant tool calls blocked", result.toolCalls.map(call => call.function.name).join(", "), "blocked");
+          if (this.streamingMessage) { this.messages = this.messages.filter(message => message !== this.streamingMessage); this.streamingMessage = undefined; }
+          const direct = /\bwho are you\b|\bwhat are you\b/i.test(latestPrompt)
+            ? "I am Permabot, a VS Code coding assistant. I can answer questions and, when asked, inspect workspace files, propose file changes, and run approved shell commands."
+            : (result.content || "I can answer that directly. I will only inspect the workspace when you ask me to.");
+          this.conversation.push({ role: "assistant", content: direct });
+          this.addMessage("final", direct, "normal");
+          this.setStatus("Completed. No workspace tools were run.");
+          return;
+        }
         this.setStatus("Processing " + result.toolCalls.length + " requested tool call(s)…");
         if (this.textToolMode) {
           const markers = result.toolCalls.map((call) => "<permabot_tool>" + JSON.stringify({
@@ -619,7 +632,9 @@ class Permabot {
         }
         let hasPending = false;
         for (const call of result.toolCalls) {
+          this.recordAudit("Tool", "Tool call started", call.function.name + " " + call.function.arguments, "running");
           const outcome = await this.handleToolCall(call);
+          this.recordAudit("Tool", "Tool call finished", call.function.name + " — " + (outcome === "pending" ? "awaiting approval" : JSON.stringify(outcome).slice(0,800)), outcome === "pending" ? "pending approval" : "completed");
           if (outcome === "pending") {
             hasPending = true;
             continue;
