@@ -60,8 +60,8 @@ The extension host is the composition root. Feature logic is split by responsibi
 - `config/config.ts`: configuration contract and defaults.
 - `agent/tools.ts`: model tool schemas and system prompt for native and text-protocol modes.
 - `llm/`: provider transport and streaming helpers (including tool capability detection and text protocol parsing).
-- `workspace/diff.ts`: pure unified-diff and content-hash utilities; workspace access remains isolated in the extension host until its service extraction is complete.
-- `webview/html.ts`: chat, settings, and terminal webview document rendering.
+- `workspace/files.ts`: workspace-scoped file listing, reading, search, path validation, and ignore handling. `workspace/diff.ts`: pure unified-diff and content-hash utilities.
+- `webview/html.ts`: chat, settings, and terminal webview document rendering. `package.json` contributes all connection and generation defaults to VS Code Settings; these values seed `.permabot/config.json`.
 - `types.ts`: shared agent, approval, transcript, and terminal data contracts.
 - `extension.ts`: VS Code activation, dependency wiring, and lifecycle orchestration.
 
