@@ -6,6 +6,7 @@ export type Config = {
   temperature?: number;
   maxTokens?: number;
   requestTimeoutMs?: number;
+  reasoningEffort?: "low" | "medium" | "high";
 };
 
 export type ConfigDefaults = Partial<Config>;
@@ -19,6 +20,7 @@ export function createDefaultConfig(overrides: ConfigDefaults = {}): Config {
     temperature: 0.2,
     maxTokens: 8192,
     requestTimeoutMs: 120000,
+    reasoningEffort: "high",
     ...overrides
   };
 }
