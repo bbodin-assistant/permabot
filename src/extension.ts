@@ -2,7 +2,8 @@ import * as vscode from "vscode";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
-import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, spawnSync, ChildProcessWithoutNullStreams } from "node:child_process";
+import * as os from "node:os";
 import { compareVersions } from "./version";
 import { isToolCallingUnsupported } from "./tool-support";
 import { parseTextToolCalls } from "./tool-protocol";
@@ -49,6 +50,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.registerWebviewViewProvider("permabot.chatView", runtime!),
     vscode.commands.registerCommand("permabot.openChat", () => runtime!.openChat()),
     vscode.commands.registerCommand("permabot.openConfiguration", () => runtime!.openConfiguration()),
+    vscode.commands.registerCommand("permabot.openMenu", () => runtime!.openMenu()),
     vscode.commands.registerCommand("permabot.openSettings", () => runtime!.openSettings()),
     vscode.commands.registerCommand("permabot.createConfiguration", () => runtime!.createConfiguration()),
     vscode.commands.registerCommand("permabot.stopCommand", () => runtime!.stopCommand()),
@@ -96,6 +98,7 @@ class Permabot {
   private conversation: any[] = [];
   private busy = false;
   private textToolMode = false;
+  private selfCheckComplete = false;
   private streamingMessage?: Message;
   private requestAbort?: AbortController;
   private activeProcess?: ChildProcessWithoutNullStreams;
@@ -211,6 +214,17 @@ class Permabot {
     );
   }
 
+  async openMenu(): Promise<void> {
+    const choice = await vscode.window.showQuickPick(
+      [
+        { label: "$(settings-gear) Settings", value: "settings", description: "Edit .permabot/config.json" },
+        { label: "$(cloud-download) Check for Updates", value: "updates", description: "Check GitHub Releases" }
+      ],
+      { placeHolder: "Permabot" }
+    );
+    if (choice?.value === "settings") await this.openSettings();
+    else if (choice?.value === "updates") await this.checkForUpdates(true);
+  }
   async openSettings(): Promise<void> {
     const folder = vscode.workspace.workspaceFolders?.[0];
     if (!folder) {
@@ -327,6 +341,7 @@ class Permabot {
     if (this.busy) throw new Error("A Permabot request is already running.");
     if (!this.chat && !this.chatView) await this.openChat();
     if (!this.config || !this.root) throw new Error("Permabot configuration is not available.");
+    if (!this.selfCheckComplete) await this.runSelfCheck();
     this.busy = true;
     this.streamingMessage = undefined;
     this.messages.push({ kind: "user", presentation: "normal", text: prompt });
