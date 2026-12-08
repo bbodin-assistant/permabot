@@ -13,7 +13,7 @@ npm run compile
 
 Open this repository in VS Code. Permabot automatically reveals its Activity Bar view on startup by default (`permabot.autoOpen`). Disable that setting if you prefer to open it manually.
 
-Use the **…** action in the Permabot view title to open the actions menu, then choose **Settings** or **Check for Updates**. Settings creates or edits `.permabot/config.json` in a visual form with a live JSON preview. The model selector is populated from `/v1/models`; selecting a model fetches metadata from `/api/show` (or `/v1/models/{id}`) and displays it. Reasoning effort is enabled only when the model explicitly advertises support. You can alternatively create the file with **Permabot: Create Configuration**:
+Use the **…** action in the Permabot view title to open the actions menu, then choose **Settings** or **Check for Updates**. Settings creates or edits `.permabot/config.json` in a visual form with a live JSON preview. The model selector is populated from `/v1/models`; the Refresh control beside Base URL reloads models from the current field value without saving first. The Base URL field is initialized from `.permabot/config.json`, falling back to the VS Code `permabot.baseUrl` setting. Selecting a model fetches metadata from `/api/show` (or `/v1/models/{id}`) and displays concise capability information, including reasoning support and context-window size when reported. Reasoning effort is enabled only when the model explicitly advertises support. You can alternatively create the file with **Permabot: Create Configuration**:
 
 ```json
 {
