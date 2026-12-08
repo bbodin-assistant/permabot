@@ -337,13 +337,8 @@ class Permabot {
     const proposal = this.changes.find((item) => item.id === id && item.status === "pending");
     if (!proposal) throw new Error("Pending file change was not found.");
     proposal.status = "rejected";
-    this.setStatus("Command proposal rejected.");
     this.render();
-    if (proposal.toolCallId.startsWith("manual:")) {
-      this.conversation.push({ role: "user", content: "The proposed command was rejected by the user and was not executed: " + proposal.command });
-    } else {
-      this.appendToolResult(proposal.toolCallId, { success: false, rejected: true });
-    }
+    this.appendToolResult(proposal.toolCallId, { success: false, rejected: true });
     if (!this.hasPendingActions()) await this.resumeAgent();
   }
 
@@ -373,8 +368,13 @@ class Permabot {
     const proposal = this.commands.find((item) => item.id === id && item.status === "pending");
     if (!proposal) throw new Error("Pending command was not found.");
     proposal.status = "rejected";
+    this.setStatus("Command proposal rejected.");
     this.render();
-    this.appendToolResult(proposal.toolCallId, { success: false, rejected: true });
+    if (proposal.toolCallId.startsWith("manual:")) {
+      this.conversation.push({ role: "user", content: "The proposed command was rejected by the user and was not executed: " + proposal.command });
+    } else {
+      this.appendToolResult(proposal.toolCallId, { success: false, rejected: true });
+    }
     if (!this.hasPendingActions()) await this.resumeAgent();
   }
 
