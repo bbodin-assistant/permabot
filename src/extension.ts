@@ -27,7 +27,6 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.registerWebviewViewProvider("permabot.chatView", runtime!),
     vscode.commands.registerCommand("permabot.openChat", () => runtime!.openChat()),
     vscode.commands.registerCommand("permabot.openConfiguration", () => runtime!.openConfiguration()),
-    vscode.commands.registerCommand("permabot.openMenu", () => runtime!.openMenu()),
     vscode.commands.registerCommand("permabot.openSettings", () => runtime!.openSettings()),
     vscode.commands.registerCommand("permabot.createConfiguration", () => runtime!.createConfiguration()),
     vscode.commands.registerCommand("permabot.stopCommand", () => runtime!.stopCommand()),
@@ -75,6 +74,7 @@ class Permabot {
   private runs: TerminalRun[] = [];
   private conversation: any[] = [];
   private busy = false;
+  private statusText = "Ready";
   private textToolMode = false;
   private selfCheckComplete = false;
   private streamingMessage?: Message;
@@ -193,15 +193,8 @@ class Permabot {
   }
 
   async openMenu(): Promise<void> {
-    const choice = await vscode.window.showQuickPick(
-      [
-        { label: "$(settings-gear) Settings", value: "settings", description: "Edit .permabot/config.json" },
-        { label: "$(cloud-download) Check for Updates", value: "updates", description: "Check GitHub Releases" }
-      ],
-      { placeHolder: "Permabot" }
-    );
-    if (choice?.value === "settings") await this.openSettings();
-    else if (choice?.value === "updates") await this.checkForUpdates(true);
+    if (!this.chat && !this.chatView) await this.openChat();
+    this.render();
   }
   async openSettings(): Promise<void> {
     const folder = vscode.workspace.workspaceFolders?.[0];
@@ -270,6 +263,7 @@ class Permabot {
   snapshot(): Snapshot {
     return {
       messages: this.messages.map((item) => ({ ...item })),
+      statusText: this.statusText,
       pendingChanges: this.changes.map(({ id, path: file, operation, diff, status }) => ({ id, path: file, operation, diff, status })),
       pendingCommands: this.commands.map(({ id, command, status }) => ({ id, command, status })),
       terminal: { visible: !!this.terminal, viewId: "permabot.terminal", runs: this.runs.map((run) => ({ ...run })) }
@@ -284,6 +278,7 @@ class Permabot {
     if (!this.selfCheckComplete) await this.runSelfCheck();
     if (!this.config) throw new Error("Permabot configuration is not available. Create or fix .permabot/config.json.");
     this.busy = true;
+    this.setStatus("Sending prompt to model server…");
     this.streamingMessage = undefined;
     this.messages.push({ kind: "user", presentation: "normal", text: prompt });
     this.conversation.push({ role: "user", content: prompt });
@@ -294,13 +289,16 @@ class Permabot {
       await this.agentLoop(this.requestAbort.signal);
     } catch (error) {
       if (!(error instanceof Error && error.name === "AbortError")) {
+        this.setStatus("Request failed.");
         this.addMessage("final", error instanceof Error ? error.message : String(error), "normal");
       } else {
+        this.setStatus("Generation cancelled.");
         this.addMessage("status", "Generation cancelled.", "muted");
       }
     } finally {
       this.busy = false;
       this.requestAbort = undefined;
+      if (this.statusText.startsWith("Sending") || this.statusText.startsWith("Receiving") || this.statusText.startsWith("Waiting")) this.setStatus("Ready");
       this.render();
     }
   }
@@ -353,9 +351,15 @@ class Permabot {
     this.runs.push(run);
     this.showTerminal();
     this.render();
+    this.setStatus("Running command: " + proposal.command);
     const result = await this.executeCommand(proposal.command, cwd, run);
+    this.setStatus("Command " + result.status + ": " + proposal.command);
     proposal.status = result.status;
-    this.appendToolResult(proposal.toolCallId, { ...result, output: run.output });
+    if (proposal.toolCallId.startsWith("manual:")) {
+      this.conversation.push({ role: "user", content: "Permabot command result: " + JSON.stringify({ command: proposal.command, ...result, output: run.output }) + ". Continue the task using this verified result." });
+    } else {
+      this.appendToolResult(proposal.toolCallId, { ...result, output: run.output });
+    }
     this.render();
     if (!this.hasPendingActions()) await this.resumeAgent();
   }
@@ -364,8 +368,13 @@ class Permabot {
     const proposal = this.commands.find((item) => item.id === id && item.status === "pending");
     if (!proposal) throw new Error("Pending command was not found.");
     proposal.status = "rejected";
+    this.setStatus("Command proposal rejected.");
     this.render();
-    this.appendToolResult(proposal.toolCallId, { success: false, rejected: true });
+    if (proposal.toolCallId.startsWith("manual:")) {
+      this.conversation.push({ role: "user", content: "The proposed command was rejected by the user and was not executed: " + proposal.command });
+    } else {
+      this.appendToolResult(proposal.toolCallId, { success: false, rejected: true });
+    }
     if (!this.hasPendingActions()) await this.resumeAgent();
   }
 
@@ -408,6 +417,7 @@ class Permabot {
   private async runSelfCheck(): Promise<void> {
     if (this.selfCheckComplete) return;
     this.selfCheckComplete = true;
+    this.setStatus("Running startup self-check…");
     const report: string[] = [
       "Permabot self-check",
       "OS: " + os.type() + " " + os.release() + " (" + process.platform + "/" + process.arch + ")",
@@ -476,6 +486,7 @@ class Permabot {
     const summary = report.join("\n");
     this.conversation.push({ role: "system", content: "Environment and server self-check results, verified by Permabot. Use these facts when planning work:\n" + summary });
     this.addMessage("status", summary, "muted");
+    this.setStatus("Startup self-check complete.");
   }
   private workspaceFiles(): WorkspaceFiles {
     if (!this.workspace) throw new Error("No workspace is open.");
@@ -516,10 +527,32 @@ class Permabot {
     this.config = parsed;
   }
 
+  private explicitCommandFromLatestPrompt(): string | undefined {
+    const latest = [...this.messages].reverse().find((message) => message.kind === "user")?.text ?? "";
+    if (!/\b(?:run|execute)\b/i.test(latest)) return undefined;
+    const match = latest.match(/\b(?:run|execute)\s+(?:the\s+)?(?:command\s+)?[\"'\x60]([^\"'\x60]+)[\"'\x60]/i);
+    return match?.[1]?.trim() || undefined;
+  }
+
   private async agentLoop(signal: AbortSignal): Promise<void> {
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       const result = await this.chatCompletion(signal);
+      if (!result.toolCalls.length) {
+        const explicitCommand = this.explicitCommandFromLatestPrompt();
+        if (explicitCommand) {
+          if (this.streamingMessage) {
+            this.messages = this.messages.filter((message) => message !== this.streamingMessage);
+            this.streamingMessage = undefined;
+          }
+          const id = crypto.randomUUID();
+          this.commands.push({ id, command: explicitCommand, cwd: ".", explanation: "Prepared from your explicit request. Review the command before running it.", status: "pending", toolCallId: "manual:" + id, toolName: "propose_command", toolArguments: JSON.stringify({ command: explicitCommand, cwd: "." }) });
+          this.setStatus("Waiting for your approval to run: " + explicitCommand);
+          this.render();
+          return;
+        }
+      }
       if (result.toolCalls.length) {
+        this.setStatus("Processing " + result.toolCalls.length + " requested tool call(s)…");
         if (this.textToolMode) {
           const markers = result.toolCalls.map((call) => "<permabot_tool>" + JSON.stringify({
             name: call.function.name, arguments: JSON.parse(call.function.arguments || "{}")
@@ -541,6 +574,7 @@ class Permabot {
         continue;
       }
       if (result.content) {
+        this.setStatus("Finalizing response…");
         this.conversation.push({ role: "assistant", content: result.content });
         if (this.streamingMessage) {
           this.streamingMessage.text = result.content;
@@ -550,6 +584,7 @@ class Permabot {
           this.addMessage("final", result.content, "normal");
         }
       }
+      this.setStatus("Completed.");
       return;
     }
     throw new Error("Agent stopped after reaching the maximum tool-call rounds.");
@@ -558,6 +593,7 @@ class Permabot {
   private async resumeAgent(): Promise<void> {
     if (this.busy) return;
     this.busy = true;
+    this.setStatus("Sending tool results to model server…");
     this.addMessage("status", "Continuing…", "muted");
     this.requestAbort = new AbortController();
     try { await this.agentLoop(this.requestAbort.signal); }
@@ -576,6 +612,7 @@ class Permabot {
     const abort = () => controller.abort();
     signal.addEventListener("abort", abort, { once: true });
     const timeout = setTimeout(() => controller.abort(), this.config.requestTimeoutMs ?? 120000);
+    this.setStatus("Waiting for response from model server…");
     let response: Response;
     try {
       response = await fetch(url, {
@@ -608,7 +645,9 @@ class Permabot {
       signal.removeEventListener("abort", abort);
       throw new Error("Model server returned an empty streaming response.");
     }
+    this.setStatus("Receiving response from model server…");
     let content = "";
+    let thinkingText = "";
     const calls = new Map<number, ToolCall>();
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -627,7 +666,7 @@ class Permabot {
           try { payload = JSON.parse(data); } catch { continue; }
           const delta = payload.choices?.[0]?.delta ?? {};
           const thinking = delta.reasoning_content ?? delta.reasoning;
-          if (typeof thinking === "string" && thinking) this.addMessage("thinking", thinking, "muted");
+          if (typeof thinking === "string" && thinking) thinkingText += thinking;
           if (typeof delta.content === "string" && delta.content) {
             content += delta.content;
             this.updateStreamingFinal(content);
@@ -652,6 +691,7 @@ class Permabot {
       clearTimeout(timeout);
       signal.removeEventListener("abort", abort);
     }
+    if (thinkingText.trim()) this.addMessage("thinking", thinkingText, "muted");
     if (this.textToolMode) {
       const parsed = parseTextToolCalls(content);
       if (parsed.toolCalls.length) {
@@ -695,6 +735,7 @@ class Permabot {
         }
         case "propose_command": {
           const command = String(args.command ?? "");
+          this.setStatus("Preparing command for approval…");
           if (!command.trim()) throw new Error("Command must not be empty.");
           const cwd = String(args.cwd ?? ".");
           this.workspaceFiles().resolveWorkspacePath(cwd, true);
@@ -703,6 +744,7 @@ class Permabot {
             status: "pending", toolCallId: call.id, toolName: call.function.name, toolArguments: call.function.arguments
           };
           this.commands.push(pending);
+          this.setStatus("Waiting for your approval to run: " + command);
           return "pending";
         }
         default: return { error: `Unknown tool: ${call.function.name}` };
@@ -755,6 +797,8 @@ class Permabot {
   private async onChatMessage(message: any): Promise<void> {
     try {
       if (message.type === "submit") await this.submitPrompt(String(message.prompt ?? ""));
+      else if (message.type === "settings") await this.openSettings();
+      else if (message.type === "updates") await this.checkForUpdates(true);
       else if (message.type === "accept") await this.acceptChange(String(message.id));
       else if (message.type === "reject") await this.rejectChange(String(message.id));
       else if (message.type === "run") await this.runCommand(String(message.id));
@@ -764,6 +808,11 @@ class Permabot {
       else if (message.type === "cancel") this.requestAbort?.abort();
       else if (message.type === "stop") this.stopCommand();
     } catch (error) { this.addMessage("status", error instanceof Error ? error.message : String(error), "muted"); }
+  }
+
+  private setStatus(text: string): void {
+    this.statusText = text;
+    this.render();
   }
 
   private addMessage(kind: Message["kind"], text: string, presentation: Message["presentation"]): void {
