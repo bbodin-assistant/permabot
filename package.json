@@ -5,36 +5,79 @@
   "version": "0.1.0",
   "publisher": "bbodin-assistant",
   "license": "UNLICENSED",
-  "engines": { "vscode": "^1.90.0" },
-  "categories": ["Other"],
-  "activationEvents": ["onStartupFinished"],
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "main": "./out/extension.js",
   "contributes": {
     "commands": [
-      { "command": "permabot.openChat", "title": "Permabot: Open Chat" },
-      { "command": "permabot.openConfiguration", "title": "Permabot: Open Configuration" },
-      { "command": "permabot.createConfiguration", "title": "Permabot: Create Configuration" }
+      {
+        "command": "permabot.openChat",
+        "title": "Permabot: Open Chat"
+      },
+      {
+        "command": "permabot.openConfiguration",
+        "title": "Permabot: Open Configuration"
+      },
+      {
+        "command": "permabot.createConfiguration",
+        "title": "Permabot: Create Configuration"
+      },
+      {
+        "command": "permabot.checkForUpdates",
+        "title": "Permabot: Check for Updates"
+      }
     ],
     "viewsContainers": {
       "activitybar": [
-        { "id": "permabot", "title": "Permabot", "icon": "resources/permabot.svg" }
+        {
+          "id": "permabot",
+          "title": "Permabot",
+          "icon": "resources/permabot.svg"
+        }
       ]
     },
     "views": {
       "permabot": [
-        { "id": "permabot.chatView", "name": "Chat", "type": "webview" }
+        {
+          "id": "permabot.chatView",
+          "name": "Chat",
+          "type": "webview"
+        }
       ]
+    },
+    "configuration": {
+      "title": "Permabot",
+      "properties": {
+        "permabot.updates.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check GitHub Releases for Permabot updates when VS Code starts."
+        }
+      }
     }
   },
   "scripts": {
     "compile": "tsc -p .",
     "watch": "tsc -watch -p .",
     "vscode:prepublish": "npm run compile",
-    "test:e2e": "npm --prefix tests/e2e test"
+    "test:e2e": "npm --prefix tests/e2e test",
+    "package": "npm run compile && vsce package"
   },
   "devDependencies": {
     "@types/node": "^20.14.10",
     "@types/vscode": "^1.90.0",
-    "typescript": "^5.5.4"
+    "typescript": "^5.5.4",
+    "@vscode/vsce": "^3.2.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bbodin-assistant/permabot.git"
   }
 }
