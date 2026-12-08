@@ -492,8 +492,9 @@ class Permabot {
     const config = this.config;
     if (config) {
       const base = config.baseUrl.replace(/\/+$/, "");
-      const modelsUrl = base.endsWith("/v1") ? base + "/models" : base + "/v1/models";
-      const chatUrl = base.endsWith("/v1") ? base + "/chat/completions" : base + "/v1/chat/completions";
+      const apiBase = base.endsWith("/v1") ? base : base + "/v1";
+      const modelsUrl = apiBase + "/models";
+      const chatUrl = apiBase + "/chat/completions";
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       const apiKey = config.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined;
       if (apiKey) headers.Authorization = "Bearer " + apiKey;
