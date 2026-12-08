@@ -13,6 +13,7 @@ export type PendingCommand = {
 export type TerminalRun = { command: string; output: string; exitCode: number | null; status: "running" | "completed" | "failed" | "cancelled" };
 export type Snapshot = {
   messages: Message[];
+  statusText: string;
   pendingChanges: Array<Pick<Change, "id" | "path" | "operation" | "diff" | "status">>;
   pendingCommands: Array<Pick<PendingCommand, "id" | "command" | "status">>;
   terminal: { visible: boolean; viewId: "permabot.terminal"; runs: TerminalRun[] };

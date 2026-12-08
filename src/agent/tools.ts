@@ -5,7 +5,7 @@ export function getToolDefinitions(): any[] {
       { type: "function", function: { name: "read_file", description: "Read a UTF-8 text file inside the workspace.", parameters: { type: "object", properties: { path: string }, required: ["path"], additionalProperties: false } } },
       { type: "function", function: { name: "search_files", description: "Search workspace file names and text.", parameters: { type: "object", properties: { query: string }, required: ["query"], additionalProperties: false } } },
       { type: "function", function: { name: "propose_file_change", description: "Propose a whole-file create, update, or delete. Never writes until user approval.", parameters: { type: "object", properties: { path: string, operation: { type: "string", enum: ["create", "update", "delete"] }, content: string }, required: ["path", "operation"], additionalProperties: false } } },
-      { type: "function", function: { name: "propose_command", description: "Propose a shell command for explicit user approval. Never executes it directly.", parameters: { type: "object", properties: { command: string, cwd: string, explanation: string }, required: ["command"], additionalProperties: false } } }
+      { type: "function", function: { name: "propose_command", description: "Propose a shell command for the user to run after approval. Use this whenever the user asks to run, execute, or test a command, including simple commands such as echo toto, pwd, ls, or git status. Never claim shell execution is unavailable. Do not execute it directly.", parameters: { type: "object", properties: { command: string, cwd: string, explanation: string }, required: ["command"], additionalProperties: false } } }
     ];
 }
 
@@ -15,6 +15,7 @@ export function buildSystemPrompt(textToolMode: boolean): string {
       textToolMode
         ? `Native API tools are unavailable. To call a tool, output exactly <permabot_tool>{"name":"TOOL_NAME","arguments":{...}}</permabot_tool>. Valid names: list_files ({path}), read_file ({path}), search_files ({query}), propose_file_change ({path,operation,content}), propose_command ({command,cwd,explanation}). Use valid JSON and no markdown fences. When no tool is needed, answer normally. Never invent tool results.`
         : "Use list_files, read_file, and search_files to inspect the workspace when useful. For every file write, call propose_file_change and wait for user approval; never claim it is written before approval. For every shell command, call propose_command and wait for user approval; never execute commands yourself.",
+      "When the user asks to run, execute, invoke, or test a shell command, ALWAYS call propose_command. This includes trivial commands such as echo toto. Do not say you cannot execute commands: Permabot can run them after the user approves the proposal. Set cwd to \".\" unless another workspace-relative directory is required. Never run a command without the approval step.",
       "After a user approves a proposal, continue the task using the returned tool result. Be concise and report verified outcomes.",
       "Do not access paths outside the workspace."
     ].join("\n");
