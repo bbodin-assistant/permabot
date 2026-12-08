@@ -1,4 +1,4 @@
-export type Message = { kind: "thinking" | "final" | "user" | "status"; presentation: "muted" | "normal"; text: string; id?: string; timestamp?: string; completedAt?: string };
+export type Message = { kind: "thinking" | "final" | "user" | "status"; presentation: "muted" | "normal"; text: string; id?: string; timestamp?: string; completedAt?: string; commandHandled?: boolean };
 export type Change = {
   id: string; path: string; operation: "create" | "update" | "delete";
   original: string | null; content: string | null; originalHash: string | null;
