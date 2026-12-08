@@ -52,7 +52,7 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     assert.equal(fs.existsSync(filePath), false, "The file must not be written before approval.");
     assert.equal(snapshot.pendingChanges[0].path, "fibonacci.py");
     assert.equal(snapshot.pendingChanges[0].operation, "create");
-    assert.match(snapshot.pendingChanges[0].diff, /\+.*numbers/);
+    assert.match(snapshot.pendingChanges[0].diff, /\\+.*numbers/);
     assert.equal(snapshot.pendingChanges[0].status, "pending");
 
     await vscode.commands.executeCommand(
@@ -83,25 +83,28 @@ suite("Permabot E2E: write and run Fibonacci", function () {
 
     const run = snapshot.terminal.runs.find((item) => item.command === "python fibonacci.py");
     assert.match(run.output, /0 1 1 2 3 5 8 13 21 34/);
+    assert.equal(snapshot.terminal.visible, true, "The separate Permabot Terminal area must be visible.");
+    assert.equal(snapshot.terminal.viewId, "permabot.terminal", "Command output must be hosted separately from chat.");
     assert.equal(mock.requestCount, 3, "Expected file proposal, command proposal, and final-answer turns.");
 
     assert.ok(
       snapshot.messages?.some((message) =>
-        message.kind === "thinking" && /Fibonacci/.test(message.text)
+        message.kind === "thinking" && message.presentation === "muted" && /Fibonacci/.test(message.text)
       ),
-      "Thinking/status content must be represented separately."
+      "Thinking/status content must be rendered separately in a muted style."
     );
     assert.ok(
       snapshot.messages?.some((message) =>
-        message.kind === "final" && /printed the first 10 Fibonacci numbers/.test(message.text)
+        message.kind === "final" && message.presentation === "normal" &&
+        /printed the first 10 Fibonacci numbers/.test(message.text)
       ),
-      "Final answer must be represented separately from thinking."
+      "Final answer must use normal presentation, separately from thinking."
     );
 
     assert.equal(mock.requests[0].model, "mock-coder");
     assert.equal(mock.requests[0].stream, true);
     assert.match(
-      mock.requests[0].messages.map((message) => message.content || "").join("\n"),
+      mock.requests[0].messages.map((message) => message.content || "").join("\\n"),
       /first 10 Fibonacci numbers/
     );
   });
