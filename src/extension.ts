@@ -863,7 +863,7 @@ class Permabot {
     if (this.textToolMode || content.includes("<permabot_tool>")) {
       const parsed = parseTextToolCalls(content);
       if (parsed.protocolError) return { content: parsed.content, rawContent: content, toolCalls: [], protocolError: parsed.protocolError };
-      if (parsed.toolCalls.length) { content = parsed.content; this.updateStreamingFinal(content); }
+      if (parsed.toolCalls.length) { content = parsed.content; if (content.trim()) this.updateStreamingFinal(content); }
       return { content, toolCalls: parsed.toolCalls };
     }
     return { content, toolCalls: [...calls.values()] };
@@ -878,6 +878,9 @@ class Permabot {
       const optionalString = (key: string): boolean => args[key] === undefined || typeof args[key] === "string";
       const validationErrors: string[] = [];
       if (!args || typeof args !== "object" || Array.isArray(args)) return { error: "Tool arguments must be a JSON object." };
+      const allowedKeys: Record<string, string[]> = { list_files: ["path"], read_file: ["path"], search_files: ["query"], propose_file_change: ["path","operation","content"], propose_command: ["command","cwd","explanation"] };
+      const allowed = allowedKeys[call.function.name];
+      if (allowed && Object.keys(args).some(key => !allowed.includes(key))) validationErrors.push("unknown argument(s): " + Object.keys(args).filter(key => !allowed.includes(key)).join(", "));
       if (call.function.name === "list_files" && !optionalString("path")) validationErrors.push("path must be a string");
       if (call.function.name === "read_file" && !requiredString("path")) validationErrors.push("path is required and must be a non-empty string");
       if (call.function.name === "search_files" && !requiredString("query")) validationErrors.push("query is required and must be a non-empty string");
