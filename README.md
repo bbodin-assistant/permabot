@@ -13,7 +13,7 @@ npm run compile
 
 Open this repository in VS Code. Permabot automatically reveals its Activity Bar view on startup by default (`permabot.autoOpen`). Disable that setting if you prefer to open it manually.
 
-Use the **…** action in the Permabot view title to open the actions menu, then choose **Settings** or **Check for Updates**. Settings creates or edits `.permabot/config.json` in a visual form with a live JSON preview. You can alternatively create the file with **Permabot: Create Configuration**:
+Use the **…** action in the Permabot view title to open the actions menu, then choose **Settings** or **Check for Updates**. Settings creates or edits `.permabot/config.json` in a visual form with a live JSON preview. The model selector is populated from `/v1/models`; selecting a model fetches metadata from `/api/show` (or `/v1/models/{id}`) and displays it. Reasoning effort is enabled only when the model explicitly advertises support. You can alternatively create the file with **Permabot: Create Configuration**:
 
 ```json
 {
@@ -28,7 +28,7 @@ Use the **…** action in the Permabot view title to open the actions menu, then
 }
 ```
 
-Set the API key in the environment variable named by `apiKeyEnv`; the key is not stored in the configuration file. Reasoning effort defaults to `high`; choose `medium` or `low` in Permabot Settings if needed. The configured effort is sent as `reasoning_effort` when supported by the model server. If rejected, Permabot retries using the server default and reports that it could not enforce the requested level.
+Set the API key in the environment variable named by `apiKeyEnv`; the key is not stored in the configuration file. Reasoning effort defaults to `high`, but is selectable and sent only for models that explicitly advertise reasoning support. Permabot inspects model metadata before its first request and does not infer support from model names. If rejected, Permabot retries using the server default and reports that it could not enforce the requested level.
 
 ## End-to-end test
 
