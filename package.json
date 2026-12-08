@@ -2,7 +2,7 @@
   "name": "permabot",
   "displayName": "Permabot",
   "description": "A local-first, approval-based coding agent for VS Code.",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "publisher": "bbodin-assistant",
   "license": "UNLICENSED",
   "engines": {
@@ -17,6 +17,10 @@
   "main": "./out/extension.js",
   "contributes": {
     "commands": [
+      {
+        "command": "permabot.openMenu",
+        "title": "Permabot: More Actions"
+      },
       {
         "command": "permabot.openChat",
         "title": "Permabot: Open Chat"
@@ -74,7 +78,7 @@
     "menus": {
       "view/title": [
         {
-          "command": "permabot.openSettings",
+          "command": "permabot.openMenu",
           "when": "view == permabot.chatView",
           "group": "navigation",
           "icon": "$(ellipsis)"
