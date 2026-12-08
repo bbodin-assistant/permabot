@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseTextToolCalls } from "../out/extension";
+import { parseTextToolCalls } from "../out/tool-protocol";
 
 test("parses a text-protocol workspace tool call", () => {
   const parsed = parseTextToolCalls('Inspect files <permabot_tool>{"name":"list_files","arguments":{"path":"."}}</permabot_tool>');
