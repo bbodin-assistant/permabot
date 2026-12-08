@@ -178,13 +178,12 @@ class Permabot {
         fs.writeFileSync(target, proposal.content ?? "", { flag: proposal.operation === "create" ? "wx" : "w" });
       }
       proposal.status = "applied";
-      this.addMessage("status", \`Applied \${proposal.operation} for \${proposal.path}.\`, "muted");
+      this.addMessage("status", `Applied ${proposal.operation} for ${proposal.path}.`, "muted");
     } catch (error) {
       proposal.status = "failed";
       throw error;
     } finally { this.render(); }
     this.conversation.push(
-      { role: "assistant", content: null, tool_calls: [{ id: proposal.toolCallId, type: "function", function: { name: proposal.toolName, arguments: proposal.toolArguments } }] },
       { role: "tool", tool_call_id: proposal.toolCallId, content: JSON.stringify({ success: true, path: proposal.path, status: "applied" }) }
     );
     await this.resumeAgent();
@@ -196,7 +195,6 @@ class Permabot {
     proposal.status = "rejected";
     this.render();
     this.conversation.push(
-      { role: "assistant", content: null, tool_calls: [{ id: proposal.toolCallId, type: "function", function: { name: proposal.toolName, arguments: proposal.toolArguments } }] },
       { role: "tool", tool_call_id: proposal.toolCallId, content: JSON.stringify({ success: false, rejected: true }) }
     );
     await this.resumeAgent();
@@ -214,7 +212,6 @@ class Permabot {
     const result = await this.executeCommand(proposal.command, cwd, run);
     proposal.status = result.status;
     this.conversation.push(
-      { role: "assistant", content: null, tool_calls: [{ id: proposal.toolCallId, type: "function", function: { name: proposal.toolName, arguments: proposal.toolArguments } }] },
       { role: "tool", tool_call_id: proposal.toolCallId, content: JSON.stringify({ ...result, output: run.output }) }
     );
     this.render();
@@ -253,8 +250,8 @@ class Permabot {
     }
     let parsed: Config;
     try { parsed = JSON.parse(fs.readFileSync(configPath, "utf8")) as Config; }
-    catch (error) { throw new Error(\`Invalid .permabot/config.json: \${String(error)}\`); }
-    if (parsed.provider !== "openai-compatible" || typeof parsed.baseUrl !== "string" || !/^https?:\\/\\//i.test(parsed.baseUrl) || typeof parsed.model !== "string" || !parsed.model.trim()) {
+    catch (error) { throw new Error(`Invalid .permabot/config.json: ${String(error)}`); }
+    if (parsed.provider !== "openai-compatible" || typeof parsed.baseUrl !== "string" || !/^https?:\/\//i.test(parsed.baseUrl) || typeof parsed.model !== "string" || !parsed.model.trim()) {
       throw new Error("Invalid Permabot configuration. Set provider to openai-compatible and provide a valid baseUrl and model.");
     }
     this.config = parsed;
@@ -293,7 +290,7 @@ class Permabot {
 
   private async chatCompletion(signal: AbortSignal): Promise<{ content: string; toolCalls: ToolCall[] }> {
     if (!this.config) throw new Error("Permabot is not configured. Create .permabot/config.json.");
-    const base = this.config.baseUrl.replace(/\\/+$/, "");
+    const base = this.config.baseUrl.replace(/\/+$/, "");
     const url = base.endsWith("/v1") ? base + "/chat/completions" : base + "/v1/chat/completions";
     const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "text/event-stream" };
     const apiKey = this.config.apiKeyEnv ? process.env[this.config.apiKeyEnv] : undefined;
@@ -314,9 +311,9 @@ class Permabot {
       });
     } catch (error) {
       if (controller.signal.aborted) throw new DOMException("Request aborted", "AbortError");
-      throw new Error(\`Could not connect to the configured model server: \${String(error)}\`);
+      throw new Error(`Could not connect to the configured model server: ${String(error)}`);
     } finally { clearTimeout(timeout); signal.removeEventListener("abort", abort); }
-    if (!response.ok) throw new Error(\`Model server returned HTTP \${response.status}: \${(await response.text()).slice(0, 1000)}\`);
+    if (!response.ok) throw new Error(`Model server returned HTTP ${response.status}: ${(await response.text()).slice(0, 1000)}`);
     if (!response.body) throw new Error("Model server returned an empty streaming response.");
     let content = "";
     const calls = new Map<number, ToolCall>();
@@ -328,10 +325,10 @@ class Permabot {
         const { value, done } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
-        const events = buffer.split(/\\r?\\n\\r?\\n/);
+        const events = buffer.split(/\r?\n\r?\n/);
         buffer = events.pop() ?? "";
         for (const event of events) {
-          const data = event.split(/\\r?\\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\\n");
+          const data = event.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
           if (!data || data === "[DONE]") continue;
           let payload: any;
           try { payload = JSON.parse(data); } catch { continue; }
@@ -346,7 +343,7 @@ class Permabot {
             const index = Number(part.index ?? 0);
             let call = calls.get(index);
             if (!call) {
-              call = { id: part.id ?? \`call-\${index}\`, type: "function", function: { name: "", arguments: "" } };
+              call = { id: part.id ?? `call-${index}`, type: "function", function: { name: "", arguments: "" } };
               calls.set(index, call);
             }
             if (part.id) call.id = part.id;
@@ -384,7 +381,7 @@ class Permabot {
           if (typeof args.content !== "string" && operation !== "delete") throw new Error("File content must be a string.");
           const proposed = operation === "delete" ? null : String(args.content);
           const change: Change = {
-            id: crypto.randomUUID(), path: relative.replace(/\\\\/g, "/"), operation,
+            id: crypto.randomUUID(), path: relative.replace(/\\/g, "/"), operation,
             original, content: proposed, originalHash: original === null ? null : this.hash(original),
             diff: this.makeDiff(relative, original, proposed), status: "pending",
             toolCallId: call.id, toolName: call.function.name, toolArguments: call.function.arguments
@@ -404,7 +401,7 @@ class Permabot {
           this.commands.push(pending);
           return "pending";
         }
-        default: return { error: \`Unknown tool: \${call.function.name}\` };
+        default: return { error: `Unknown tool: ${call.function.name}` };
       }
     } catch (error) {
       return { error: error instanceof Error ? error.message : String(error) };
@@ -430,7 +427,7 @@ class Permabot {
       "For every shell command, call propose_command and wait for user approval; never execute commands yourself.",
       "After a user approves a proposal, continue the task using the returned tool result. Be concise and report verified outcomes.",
       "Do not access paths outside the workspace."
-    ].join("\\n");
+    ].join("\n");
   }
 
   private listFiles(relative: string): string[] {
@@ -466,7 +463,7 @@ class Permabot {
     for (const file of this.listFiles(".")) {
       try {
         const text = this.readFile(file);
-        text.split(/\\r?\\n/).forEach((line, index) => {
+        text.split(/\r?\n/).forEach((line, index) => {
           if (line.toLowerCase().includes(query.toLowerCase()) && matches.length < 200) matches.push({ path: file, line: index + 1, text: line.slice(0, 500) });
         });
       } catch { /* Skip binary, oversized, or unreadable files. */ }
@@ -498,12 +495,12 @@ class Permabot {
   }
 
   private makeDiff(file: string, before: string | null, after: string | null): string {
-    const oldLines = (before ?? "").replace(/\\r\\n/g, "\\n").split("\\n");
-    const newLines = (after ?? "").replace(/\\r\\n/g, "\\n").split("\\n");
-    const lines = [\`--- \${before === null ? "/dev/null" : "a/" + file}\`, \`+++ \${after === null ? "/dev/null" : "b/" + file}\`, "@@ -1," + (before === null ? 0 : oldLines.length) + " +1," + (after === null ? 0 : newLines.length) + " @@"];
+    const oldLines = (before ?? "").replace(/\r\n/g, "\n").split("\n");
+    const newLines = (after ?? "").replace(/\r\n/g, "\n").split("\n");
+    const lines = [`--- ${before === null ? "/dev/null" : "a/" + file}`, `+++ ${after === null ? "/dev/null" : "b/" + file}`, "@@ -1," + (before === null ? 0 : oldLines.length) + " +1," + (after === null ? 0 : newLines.length) + " @@"];
     for (const line of oldLines) if (before !== null) lines.push("-" + line);
     for (const line of newLines) if (after !== null) lines.push("+" + line);
-    return lines.join("\\n");
+    return lines.join("\n");
   }
 
   private hash(value: string): string { return crypto.createHash("sha256").update(value, "utf8").digest("hex"); }
@@ -579,10 +576,10 @@ class Permabot {
 
   private chatHtml(): string {
     const nonce = crypto.randomBytes(16).toString("hex");
-    return \`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-\${nonce}'; script-src 'nonce-\${nonce}';"><meta name="viewport" content="width=device-width, initial-scale=1"><style nonce="\${nonce}">
+    return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';"><meta name="viewport" content="width=device-width, initial-scale=1"><style nonce="${nonce}">
       body{font-family:var(--vscode-font-family);color:var(--vscode-foreground);padding:10px}#messages{display:flex;flex-direction:column;gap:10px}.message{white-space:pre-wrap;overflow-wrap:anywhere}.thinking,.status{color:var(--vscode-descriptionForeground);font-size:.92em}.user{font-weight:600}.pending{border:1px solid var(--vscode-panel-border);padding:10px;margin:12px 0;border-radius:4px}.diff,pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--vscode-textCodeBlock-background);padding:8px;max-height:300px;overflow:auto}.actions{display:flex;gap:8px;margin-top:8px}button{color:var(--vscode-button-foreground);background:var(--vscode-button-background);border:0;padding:5px 10px;cursor:pointer}button.secondary{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)}textarea{box-sizing:border-box;width:100%;min-height:70px;margin-top:12px;color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border);padding:8px}#send{margin-top:6px}</style></head><body>
       <div id="messages"></div><div id="pending"></div><textarea id="prompt" placeholder="Ask Permabot to work in this workspace…"></textarea><div class="actions"><button id="send">Send</button><button class="secondary" id="cancel">Cancel</button></div>
-      <script nonce="\${nonce}">
+      <script nonce="${nonce}">
       const vscode=acquireVsCodeApi();let state={};
       const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
       function render(s){state=s;document.getElementById("messages").innerHTML=(s.messages||[]).map(m=>'<div class="message '+esc(m.kind)+'">'+esc(m.text)+'</div>').join("");
@@ -592,11 +589,11 @@ class Permabot {
       document.getElementById("cancel").onclick=()=>vscode.postMessage({type:"cancel"});
       document.getElementById("pending").onclick=e=>{const b=e.target.closest("button[data-action]");if(b)vscode.postMessage({type:b.dataset.action,id:b.dataset.id});};
       window.addEventListener("message",e=>{if(e.data.type==="state")render(e.data.state);});
-      </script></body></html>\`;
+      </script></body></html>`;
   }
 
   private terminalHtml(): string {
     const nonce = crypto.randomBytes(16).toString("hex");
-    return \`<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-\${nonce}'; script-src 'nonce-\${nonce}';"><style nonce="\${nonce}">body{font-family:var(--vscode-editor-font-family);color:var(--vscode-foreground);padding:12px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--vscode-textCodeBlock-background);padding:10px}.status{color:var(--vscode-descriptionForeground)}</style></head><body><h3>Permabot Terminal</h3><div id="runs"></div><script nonce="\${nonce}">const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));window.addEventListener("message",e=>{if(e.data.type==="state")document.getElementById("runs").innerHTML=e.data.runs.map(r=>'<h4>'+esc(r.command)+' — '+esc(r.status)+' (exit '+esc(r.exitCode)+')</h4><pre>'+esc(r.output)+'</pre>').join("");});</script></body></html>\`;
+    return `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';"><style nonce="${nonce}">body{font-family:var(--vscode-editor-font-family);color:var(--vscode-foreground);padding:12px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--vscode-textCodeBlock-background);padding:10px}.status{color:var(--vscode-descriptionForeground)}</style></head><body><h3>Permabot Terminal</h3><div id="runs"></div><script nonce="${nonce}">const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));window.addEventListener("message",e=>{if(e.data.type==="state")document.getElementById("runs").innerHTML=e.data.runs.map(r=>'<h4>'+esc(r.command)+' — '+esc(r.status)+' (exit '+esc(r.exitCode)+')</h4><pre>'+esc(r.output)+'</pre>').join("");});</script></body></html>`;
   }
 }
