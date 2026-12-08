@@ -6,15 +6,21 @@ async function main() {
   const repoRoot = path.resolve(__dirname, "../..");
   const extensionManifest = path.join(repoRoot, "package.json");
 
-  // This is a test-only change. The product extension is intentionally absent.
-  // Once its VS Code package.json exists, CI launches the real extension.
+  // Missing product code is a test failure, never a successful skip.
   if (!fs.existsSync(extensionManifest)) {
-    console.log("SKIP: Permabot extension is not implemented yet (root package.json is absent).");
-    console.log("The E2E contract suite is ready; adding the extension manifest enables it.");
-    return;
+    throw new Error(
+      "Permabot extension is missing: expected a root package.json. " +
+      "The E2E suite cannot run until the VS Code extension is implemented."
+    );
   }
 
-  const extensionPackage = JSON.parse(fs.readFileSync(extensionManifest, "utf8"));
+  let extensionPackage;
+  try {
+    extensionPackage = JSON.parse(fs.readFileSync(extensionManifest, "utf8"));
+  } catch (error) {
+    throw new Error(`Root package.json is missing or invalid JSON: ${error.message}`);
+  }
+
   if (!extensionPackage.engines || !extensionPackage.engines.vscode) {
     throw new Error("Root package.json is not a VS Code extension manifest (engines.vscode is missing).");
   }
