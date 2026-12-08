@@ -1,6 +1,6 @@
-import test from "node:test";
-import assert from "node:assert/strict";
-import { isToolCallingUnsupported } from "../out/tool-support";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { isToolCallingUnsupported } = require("../out/tool-support.js");
 
 test("detects Ollama registry tool support errors", () => {
   assert.equal(isToolCallingUnsupported("registry.ollama.ai does not support tools"), true);
