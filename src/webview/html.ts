@@ -6,39 +6,40 @@ export function createSettingsHtml(config: Config): string {
     const initial = JSON.stringify(config).replace(/</g, "\\u003c");
     return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';"><meta name="viewport" content="width=device-width, initial-scale=1"><style nonce="${nonce}">
       body{font-family:var(--vscode-font-family);color:var(--vscode-foreground);padding:24px;max-width:900px;margin:auto}
-      h1{font-size:1.5em}p,.hint{color:var(--vscode-descriptionForeground)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+      h1{font-size:1.5em}p,.hint{color:var(--vscode-descriptionForeground)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}.field-row{display:flex;align-items:center;gap:6px}.field-row input{flex:1;min-width:0}.field-row button{margin:0;white-space:nowrap}.refresh-status{font-size:.85em;color:var(--vscode-descriptionForeground)}
       label{display:flex;flex-direction:column;gap:6px;font-weight:600}input,select{box-sizing:border-box;width:100%;padding:8px;color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border)}
       textarea{box-sizing:border-box;width:100%;min-height:220px;padding:10px;color:var(--vscode-editor-foreground);background:var(--vscode-editor-background);border:1px solid var(--vscode-panel-border);font-family:var(--vscode-editor-font-family)}
       button{margin:14px 8px 0 0;padding:8px 14px;color:var(--vscode-button-foreground);background:var(--vscode-button-background);border:0;cursor:pointer}.error{color:var(--vscode-errorForeground);white-space:pre-wrap}
       </style></head><body><h1>Permabot Settings</h1><p>Models are loaded from the server. Select a model to inspect its metadata. Reasoning is available only when the model explicitly advertises that capability.</p>
       <div class="grid">
       <label>Provider<select id="provider"><option value="openai-compatible">OpenAI-compatible</option></select></label>
-      <label>Base URL<input id="baseUrl" type="url" placeholder="http://localhost:8000/v1"></label>
+      <label>Base URL<div class="field-row"><input id="baseUrl" type="url" placeholder="http://localhost:8000/v1"><button id="refresh" type="button" title="Reload models from this Base URL">Refresh</button></div><span id="refreshStatus" class="refresh-status">Model list source: configured Base URL</span></label>
       <label>Model<select id="model"><option value="">Loading models from server…</option></select></label>
       <label>API key environment variable<input id="apiKeyEnv" placeholder="PERMABOT_API_KEY"></label>
       <label>Temperature<input id="temperature" type="number" min="0" max="2" step="0.1"></label>
       <label>Maximum tokens<input id="maxTokens" type="number" min="1" step="1"></label>
       <label>Request timeout (ms)<input id="requestTimeoutMs" type="number" min="1000" step="1000"></label>\n      <label>Reasoning effort<select id="reasoningEffort"><option value="high">High (default)</option><option value="medium">Medium</option><option value="low">Low</option></select><span id="reasoningStatus" class="hint">Checking model capability…</span></label>
-      </div><h2>Selected model information</h2><p id="modelSource" class="hint">No model selected.</p><pre id="modelInfo">Select a model to inspect its metadata.</pre><button id="refresh" type="button">Refresh model list</button><h2>JSON preview</h2><textarea id="json" spellcheck="false" readonly aria-label="Configuration JSON"></textarea>
+      </div><h2>Selected model information</h2><p id="modelSource" class="hint">No model selected.</p><pre id="modelInfo">Select a model to inspect its metadata.</pre><h2>JSON preview</h2><textarea id="json" spellcheck="false" readonly aria-label="Configuration JSON"></textarea>
       <p class="hint">The preview is read-only. Use the fields above to edit the configuration.</p><div id="error" class="error"></div><button id="save">Save configuration</button><button id="cancel" type="button">Close</button>
       <script nonce="${nonce}">const vscode=acquireVsCodeApi();const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));const initial=${initial};const ids=["provider","baseUrl","model","apiKeyEnv","temperature","maxTokens","requestTimeoutMs","reasoningEffort"];
-      for(const id of ids)if(id!=="model")document.getElementById(id).value=initial[id]??"";let models=[],supportsReasoning=false,detailsReady=false;
+      for(const id of ids)if(id!=="model")document.getElementById(id).value=initial[id]??"";let models=[],supportsReasoning=false,detailsReady=false,modelRequestId=0,detailRequestId=0;
       function value(){return {provider:document.getElementById("provider").value,baseUrl:document.getElementById("baseUrl").value.trim(),model:document.getElementById("model").value.trim(),apiKeyEnv:document.getElementById("apiKeyEnv").value.trim(),temperature:Number(document.getElementById("temperature").value),maxTokens:Number(document.getElementById("maxTokens").value),requestTimeoutMs:Number(document.getElementById("requestTimeoutMs").value),reasoningEffort:document.getElementById("reasoningEffort").value}}
       function preview(){document.getElementById("json").value=JSON.stringify(value(),null,2)}
       function updateReasoning(){document.getElementById("reasoningEffort").disabled=!supportsReasoning;document.getElementById("reasoningStatus").textContent=supportsReasoning?"Model advertises reasoning support.":detailsReady?"Model does not advertise reasoning; effort selection is disabled.":"Reasoning capability not confirmed; selection disabled."}
       ids.filter(id=>id!=="model").forEach(id=>document.getElementById(id).addEventListener("input",preview));
-      document.getElementById("model").addEventListener("change",()=>{supportsReasoning=false;detailsReady=false;updateReasoning();preview();vscode.postMessage({type:"selectModel",model:value().model,config:value()});});
-      document.getElementById("baseUrl").addEventListener("change",()=>vscode.postMessage({type:"refreshModels",config:value()}));
-      document.getElementById("refresh").onclick=()=>vscode.postMessage({type:"refreshModels",config:value()});preview();updateReasoning();
+      document.getElementById("model").addEventListener("change",()=>{supportsReasoning=false;detailsReady=false;updateReasoning();preview();inspectSelectedModel();});
+      function refreshModels(){const requestId=++modelRequestId;const baseUrl=value().baseUrl;document.getElementById("error").textContent="";document.getElementById("refreshStatus").textContent="Loading models from "+baseUrl+"…";vscode.postMessage({type:"refreshModels",requestId,config:value()});}
+      function inspectSelectedModel(){const requestId=++detailRequestId;vscode.postMessage({type:"selectModel",requestId,model:value().model,config:value()});}
+      document.getElementById("refresh").onclick=refreshModels;preview();updateReasoning();
       document.getElementById("save").onclick=()=>{document.getElementById("error").textContent="";if(!models.includes(value().model)){document.getElementById("error").textContent="Select a model returned by the server.";return;}vscode.postMessage({type:"save",config:value()})};
       document.getElementById("cancel").onclick=()=>vscode.postMessage({type:"close"});
       window.addEventListener("message",e=>{const d=e.data;
         if(d.type==="models"){models=d.models||[];const el=document.getElementById("model");el.innerHTML=models.map(id=>"<option value=\""+esc(id)+"\">"+esc(id)+"</option>").join("");if(models.includes(d.selected))el.value=d.selected;else if(models.length)el.value=models[0];if(el.value)vscode.postMessage({type:"selectModel",model:el.value,config:value()});preview();}
-        if(d.type==="modelsError")document.getElementById("error").textContent=d.message;
-        if(d.type==="modelDetailsLoading"){detailsReady=false;supportsReasoning=false;document.getElementById("modelInfo").textContent="Loading model details…";document.getElementById("modelSource").textContent="Inspecting "+d.model;updateReasoning();}
-        if(d.type==="modelDetails"){detailsReady=true;supportsReasoning=!!d.supportsReasoning;document.getElementById("modelSource").textContent="Source: "+d.source+" · Reasoning: "+(supportsReasoning?"supported":"not advertised");document.getElementById("modelInfo").textContent=d.details?JSON.stringify(d.details,null,2):"No model detail response was available.";updateReasoning();}
+        if(d.type==="modelsError" && d.requestId===modelRequestId){document.getElementById("error").textContent=d.message;document.getElementById("refreshStatus").textContent="Model refresh failed.";}
+        if(d.type==="modelDetailsLoading" && d.requestId===detailRequestId){detailsReady=false;supportsReasoning=false;document.getElementById("modelInfo").textContent="Loading model details…";document.getElementById("modelSource").textContent="Inspecting "+d.model;updateReasoning();}
+        if(d.type==="modelDetails" && d.requestId===detailRequestId){detailsReady=true;supportsReasoning=!!d.supportsReasoning;document.getElementById("modelSource").textContent="Source: "+d.source+" · Reasoning: "+(supportsReasoning?"supported":"not advertised");document.getElementById("modelInfo").textContent=d.details?JSON.stringify(d.details,null,2):"No model detail response was available.";updateReasoning();}
         if(d.type==="saved")document.getElementById("error").textContent="Saved.";if(d.type==="error")document.getElementById("error").textContent=d.message;
-      });vscode.postMessage({type:"ready",config:value()});
+      });refreshModels();
       </script></body></html>`;
   }
 
