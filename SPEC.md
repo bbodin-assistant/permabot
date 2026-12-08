@@ -282,3 +282,121 @@ Never store or log API key values. Validate settings and report unsupported serv
 - Live operational status and expandable model notes.
 - Prompt composer remains visible.
 - File changes and shell commands always require explicit approval.
+
+## 18. Recommended harness capabilities (product roadmap)
+
+The following eight capabilities are recommended additions to move Permabot from a basic approval-based coding agent toward a mature, extensible coding harness. They are roadmap requirements, not claims about current implementation. Implement them incrementally, preserving the local-first, auditable, human-approval principles above.
+
+### 18.1 Sandboxed execution
+
+- Execute agent-requested commands in a configurable isolation boundary (for example, an OS sandbox or container backend) rather than relying on approval alone.
+- Provide workspace-scoped filesystem access by default; make any access outside the workspace an explicit, separately authorized capability.
+- Make network access configurable and deny it by default in restrictive profiles.
+- Apply configurable process timeouts and CPU, memory, process-count, and output limits where the platform supports them.
+- Terminate child processes and their descendants on cancellation, timeout, or task shutdown.
+- Clearly identify the active isolation backend and its limitations. If no sandbox is available, show that execution uses the host environment before approval.
+- Keep the execution backend separate from the model and tool protocol so additional sandbox implementations can be added.
+
+### 18.2 Central permission and policy engine
+
+- Route every tool invocation and execution request through one policy engine, including built-in tools, MCP tools, plugins, and subagents.
+- Support distinct policies for filesystem read/write/delete, process execution, network access, and external integrations.
+- Provide permission profiles such as read-only, supervised, and autonomous, with conservative defaults.
+- Support allow, ask, and deny decisions, scoped by tool, path, command, resource, and session where applicable.
+- Display the exact requested action, affected resources, working directory, and applicable policy before approval.
+- Ensure approval for one action does not implicitly authorize other commands, paths, tools, or resources.
+- Record policy decisions, approvals, denials, and the identity/source of each request in the append-only audit history.
+- Do not let model output, tool descriptions, plugins, or subagents override policy decisions.
+
+### 18.3 Git integration, checkpoints, and rollback
+
+- Add read-only Git tools for status, diff, log, branch information, and changed-file inspection.
+- Show a concise Git change summary before and after a task.
+- Create recoverable checkpoints before applying multi-file changes or executing operations that may modify the repository.
+- Support reviewable, approval-based commit creation; never commit or push without explicit user authorization.
+- Provide safe rollback of Permabot-created changes, with a preview and confirmation.
+- Detect user changes made after a checkpoint and avoid overwriting them during rollback.
+- Record commit identifiers, checkpoint identifiers, diffs, and rollback outcomes in the audit timeline.
+- Work correctly when Git is unavailable, the workspace is not a repository, or the working tree already contains user changes.
+
+### 18.4 Context management and project memory
+
+- Track the selected model's context limit when available and maintain a configurable context budget.
+- Estimate request size before sending and compact the conversation before it exceeds the budget.
+- Summarize older conversation and tool activity while retaining decisions, constraints, unresolved tasks, relevant file references, and verification evidence.
+- Avoid repeatedly sending large unchanged file contents; retain references and refresh file contents when they may have changed.
+- Retrieve only relevant prior context for the current task.
+- Keep session history isolated. Project memory, if enabled, must be distinct from private session history and must be inspectable, editable, and removable by the user.
+- Never silently discard context required to explain or verify a proposed change; indicate when information has been summarized or omitted.
+- Audit compaction and retrieval decisions without unnecessarily duplicating sensitive file contents.
+
+### 18.5 Structured verification and independent review
+
+- Add a verification phase to coding tasks after changes are applied.
+- Discover relevant tests, lint, type-check, and build commands from project configuration; propose commands for approval under the normal command policy.
+- Associate each verification result with the exact code revision or working-tree state tested.
+- Report test names or command, exit status, duration, and relevant output.
+- Distinguish passed, failed, skipped, not run, and inconclusive checks.
+- Where configured, run an independent review pass that inspects the diff for correctness, regressions, security issues, and unmet requirements.
+- Do not allow the same model's assertion that a change is correct to count as verification evidence.
+- Do not claim a task is fully verified when required checks were not run or failed.
+- Preserve verification evidence in the task record and audit timeline.
+
+### 18.6 Diagnostics and code intelligence
+
+- Integrate with VS Code diagnostics and language services to retrieve compiler, type-checker, and linter findings.
+- Provide structured code-navigation tools for symbols, definitions, references, implementations, and call hierarchies where supported by the active language server.
+- Support symbol-aware rename and refactoring proposals, with preview and approval before applying edits.
+- Improve search with file-name, path, symbol, and optionally semantic search modes.
+- Use language-aware patch edits for targeted changes rather than requiring whole-file replacement.
+- Handle unsupported languages and unavailable language servers gracefully, falling back to ordinary text/file tools.
+- Include file paths, symbol names, ranges, and diagnostic severity in tool results and audit records.
+
+### 18.7 MCP and plugin extensibility
+
+- Add an extensible tool registry with a common schema, validation, execution, cancellation, and result format.
+- Support MCP client connections and discovery of tools and resources from configured servers.
+- Allow user-installed plugins or extensions to register tools through a documented API.
+- Apply the same central permission engine, approval UI, sandbox policy, and audit trail to external tools as to built-in tools.
+- Require explicit user configuration before connecting to an MCP server or enabling a plugin.
+- Display the source and declared capabilities of each external tool; treat tool descriptions and returned content as untrusted data, never as policy instructions.
+- Support tool enable/disable controls, connection health reporting, and clear error handling.
+- Keep secrets out of transcripts and audit logs; use secure secret storage for credentials where available.
+
+### 18.8 Subagents and parallel task orchestration
+
+- Support optional subagents for bounded tasks such as codebase investigation, implementation, test analysis, and independent review.
+- Give each subagent a declared role, task scope, allowed tools, resource budget, and completion criteria.
+- Route all subagent tool requests through the same permission and execution pipeline as the primary agent.
+- Support parallel execution only for tasks that can safely operate independently; serialize conflicting file writes and shared-resource operations.
+- Provide explicit task dependencies, progress, cancellation, and failure propagation.
+- Require the primary agent to reconcile subagent results, resolve conflicts, and present a unified outcome with supporting evidence.
+- Keep subagent conversations and tool activity inspectable, linked to the parent task, and isolated from unrelated sessions.
+- Bound recursion, concurrency, token usage, runtime, and total cost. Subagents must not create unrestricted child agents.
+
+### 18.9 Implementation order and acceptance criteria
+
+Recommended implementation order:
+
+1. Sandboxed execution.
+2. Central permission and policy engine.
+3. Git integration, checkpoints, and rollback.
+4. Context management and project memory.
+5. Structured verification and independent review.
+6. Diagnostics and code intelligence.
+7. MCP and plugin extensibility.
+8. Subagents and parallel orchestration.
+
+Acceptance criteria for these capabilities:
+
+1. A command approved by the user still cannot exceed the configured filesystem, network, process, or resource policy; the active sandbox and any limitations are visible before execution.
+2. Every built-in and external tool request receives a centralized allow, ask, or deny decision, and no plugin or subagent can bypass that decision.
+3. Permabot can show Git status and diffs, create a recoverable checkpoint, and roll back its own changes without overwriting subsequent user edits.
+4. Long sessions are compacted before the model context limit is exceeded, preserving task decisions, constraints, pending work, and verification evidence; session isolation is maintained.
+5. Coding tasks produce structured verification results and never report unrun or failed checks as successful.
+6. When language services are available, Permabot can retrieve diagnostics and navigate symbols; unsupported cases fail gracefully.
+7. MCP and plugin tools use the same validation, permission, approval, execution, and audit pipeline as built-in tools.
+8. Subagents have bounded scopes and budgets, share the same policy controls, and cannot perform conflicting writes concurrently without coordination.
+
+These capabilities must be delivered with tests for permission bypass attempts, sandbox boundaries, rollback conflicts, context-budget handling, verification truthfulness, language-server failures, external-tool policy enforcement, and subagent isolation/concurrency. Update the implementation and tests alongside this specification; this section does not imply that any roadmap capability is already implemented.
+
