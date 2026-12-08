@@ -392,9 +392,7 @@ class Permabot {
       proposal.status = "failed";
       throw error;
     } finally { this.render(); }
-    this.conversation.push(
-      { role: "tool", tool_call_id: proposal.toolCallId, content: JSON.stringify({ success: true, path: proposal.path, status: "applied" }) }
-    );
+    this.appendToolResult(proposal.toolCallId, { success: true, path: proposal.path, status: "applied" });
     if (!this.hasPendingActions()) await this.resumeAgent();
   }
 
@@ -403,9 +401,7 @@ class Permabot {
     if (!proposal) throw new Error("Pending file change was not found.");
     proposal.status = "rejected";
     this.render();
-    this.conversation.push(
-      { role: "tool", tool_call_id: proposal.toolCallId, content: JSON.stringify({ success: false, rejected: true }) }
-    );
+    this.appendToolResult(proposal.toolCallId, { success: false, rejected: true });
     if (!this.hasPendingActions()) await this.resumeAgent();
   }
 
@@ -420,9 +416,7 @@ class Permabot {
     this.render();
     const result = await this.executeCommand(proposal.command, cwd, run);
     proposal.status = result.status;
-    this.conversation.push(
-      { role: "tool", tool_call_id: proposal.toolCallId, content: JSON.stringify({ ...result, output: run.output }) }
-    );
+    this.appendToolResult(proposal.toolCallId, { ...result, output: run.output });
     this.render();
     if (!this.hasPendingActions()) await this.resumeAgent();
   }
@@ -446,6 +440,12 @@ class Permabot {
   async rejectAllChanges(): Promise<void> {
     const ids = this.changes.filter((item) => item.status === "pending").map((item) => item.id);
     for (const id of ids) await this.rejectChange(id);
+  }
+
+  private appendToolResult(callId: string, result: unknown): void {
+    const content = JSON.stringify({ callId, result });
+    if (this.textToolMode) this.conversation.push({ role: "user", content: "Permabot tool result: " + content + ". Continue the task." });
+    else this.conversation.push({ role: "tool", tool_call_id: callId, content });
   }
 
   private hasPendingActions(): boolean {
@@ -499,7 +499,7 @@ class Permabot {
             hasPending = true;
             continue;
           }
-          this.conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(outcome) });
+          this.appendToolResult(call.id, outcome);
         }
         if (hasPending) { this.render(); return; }
         continue;
