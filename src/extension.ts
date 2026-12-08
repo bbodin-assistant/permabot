@@ -319,7 +319,7 @@ class Permabot {
   testingNewSession(): void { this.createSession(); this.render(); }
   testingSwitchSession(id: string): void { const selected=this.sessions.find(item=>item.id===id); if(selected){this.persistSessions();this.loadSession(selected);this.render();} }
   async testingReloadSessions(): Promise<void> { await this.persistPromise; const saved=this.context.workspaceState.get<any>("permabot.sessions.v1"); if(saved&&Array.isArray(saved.sessions)){this.sessions=saved.sessions;const selected=this.sessions.find(item=>item.id===saved.activeSessionId)??this.sessions[0];if(selected)this.loadSession(selected);this.render();} }
-  async testingInspectModel(model: string): Promise<any> { if (!this.config) throw new Error("Permabot is not configured."); const result = await this.inspectModel(this.config, model); this.modelSupportsReasoning = result.supportsReasoning; return result; }
+  async testingInspectModel(model: string): Promise<any> { if (!this.config) throw new Error("Permabot is not configured."); return await this.inspectModel(this.config, model); }
 
   snapshot(): Snapshot {
     return {
