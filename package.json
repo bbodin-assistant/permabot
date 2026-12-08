@@ -1,0 +1,40 @@
+{
+  "name": "permabot",
+  "displayName": "Permabot",
+  "description": "A local-first, approval-based coding agent for VS Code.",
+  "version": "0.1.0",
+  "publisher": "bbodin-assistant",
+  "license": "UNLICENSED",
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      { "command": "permabot.openChat", "title": "Permabot: Open Chat" },
+      { "command": "permabot.openConfiguration", "title": "Permabot: Open Configuration" },
+      { "command": "permabot.createConfiguration", "title": "Permabot: Create Configuration" }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "permabot", "title": "Permabot", "icon": "resources/permabot.svg" }
+      ]
+    },
+    "views": {
+      "permabot": [
+        { "id": "permabot.chatView", "name": "Chat", "type": "webview" }
+      ]
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -watch -p .",
+    "vscode:prepublish": "npm run compile",
+    "test:e2e": "npm --prefix tests/e2e test"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.10",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.5.4"
+  }
+}
