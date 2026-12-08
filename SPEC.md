@@ -221,7 +221,9 @@ Never store or log API key values. Validate settings and report unsupported serv
 - Auditable activity timeline with filters/details where practical.
 - Pending file changes and command approvals with explicit actions.
 - Separate terminal view with streaming stdout/stderr and stop action.
-- Settings loads the live `/v1/models` list, displays selected-model details from `/api/show` or `/v1/models/{id}`, and enables reasoning effort only when explicitly supported.
+- Settings loads the live `/v1/models` list, displays concise selected-model facts from `/api/show` or `/v1/models/{id}`, and enables reasoning effort only when explicitly supported.
+- Place a Refresh control immediately beside the Base URL input. Refresh must use the current unsaved Base URL and form values, request that server’s `/v1/models`, and update the selector. Ignore stale model-list and model-detail responses from earlier refresh/selection requests. Show which Base URL supplied the current list and report failures clearly.
+- Initialize the Base URL field and JSON preview from the effective workspace configuration (`.permabot/config.json`, falling back to VS Code `permabot.*` settings). Changes typed into the field must be reflected in the preview and used by Refresh without requiring Save first.
 
 ## 14. Architecture
 
