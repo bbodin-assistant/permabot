@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
 import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
+import { compareVersions } from "./version";
 
 type Config = {
   provider: "openai-compatible";
@@ -122,7 +123,7 @@ class Permabot {
         assets?: Array<{ name?: string; browser_download_url?: string; size?: number }>;
       };
       const latestVersion = String(release.tag_name ?? "").replace(/^v/, "");
-      if (release.draft || release.prerelease || !latestVersion || this.compareVersions(latestVersion, currentVersion) <= 0) {
+      if (release.draft || release.prerelease || !latestVersion || compareVersions(latestVersion, currentVersion) <= 0) {
         if (manual) void vscode.window.showInformationMessage(`Permabot is up to date (v${currentVersion}).`);
         return;
       }
@@ -161,17 +162,6 @@ class Permabot {
       this.output.appendLine(`Update check failed: ${error instanceof Error ? error.message : String(error)}`);
       if (manual) void vscode.window.showErrorMessage(`Permabot update check failed: ${error instanceof Error ? error.message : String(error)}`);
     }
-  }
-
-  private compareVersions(left: string, right: string): number {
-    const parse = (value: string) => value.split(/[.+-]/, 1)[0].split(".").map((part) => Number.parseInt(part, 10) || 0);
-    const a = parse(left);
-    const b = parse(right);
-    for (let index = 0; index < Math.max(a.length, b.length); index++) {
-      const difference = (a[index] ?? 0) - (b[index] ?? 0);
-      if (difference !== 0) return difference > 0 ? 1 : -1;
-    }
-    return 0;
   }
 
   async openChat(): Promise<void> {
