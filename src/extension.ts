@@ -491,7 +491,14 @@ class Permabot {
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       const result = await this.chatCompletion(signal);
       if (result.toolCalls.length) {
-        this.conversation.push({ role: "assistant", content: result.content || null, tool_calls: result.toolCalls });
+        if (this.textToolMode) {
+          const markers = result.toolCalls.map((call) => "<permabot_tool>" + JSON.stringify({
+            name: call.function.name, arguments: JSON.parse(call.function.arguments || "{}")
+          }) + "</permabot_tool>").join("\\n");
+          this.conversation.push({ role: "assistant", content: [result.content, markers].filter(Boolean).join("\\n") });
+        } else {
+          this.conversation.push({ role: "assistant", content: result.content || null, tool_calls: result.toolCalls });
+        }
         let hasPending = false;
         for (const call of result.toolCalls) {
           const outcome = await this.handleToolCall(call);
