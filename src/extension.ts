@@ -72,6 +72,7 @@ class Permabot {
   private runs: TerminalRun[] = [];
   private conversation: any[] = [];
   private busy = false;
+  private streamingMessage?: Message;
   private requestAbort?: AbortController;
   private activeProcess?: ChildProcessWithoutNullStreams;
   private readonly output = vscode.window.createOutputChannel("Permabot");
@@ -137,6 +138,7 @@ class Permabot {
     if (!this.chat) await this.openChat();
     if (!this.config || !this.root) throw new Error("Permabot configuration is not available.");
     this.busy = true;
+    this.streamingMessage = undefined;
     this.messages.push({ kind: "user", presentation: "normal", text: prompt });
     this.conversation.push({ role: "user", content: prompt });
     this.messages.push({ kind: "status", presentation: "muted", text: "Thinking…" });
@@ -224,7 +226,6 @@ class Permabot {
     proposal.status = "rejected";
     this.render();
     this.conversation.push(
-      { role: "assistant", content: null, tool_calls: [{ id: proposal.toolCallId, type: "function", function: { name: proposal.toolName, arguments: proposal.toolArguments } }] },
       { role: "tool", tool_call_id: proposal.toolCallId, content: JSON.stringify({ success: false, rejected: true }) }
     );
     await this.resumeAgent();
@@ -271,7 +272,13 @@ class Permabot {
       }
       if (result.content) {
         this.conversation.push({ role: "assistant", content: result.content });
-        this.addMessage("final", result.content, "normal");
+        if (this.streamingMessage) {
+          this.streamingMessage.text = result.content;
+          this.streamingMessage = undefined;
+          this.render();
+        } else {
+          this.addMessage("final", result.content, "normal");
+        }
       }
       return;
     }
@@ -557,11 +564,12 @@ class Permabot {
   }
 
   private updateStreamingFinal(text: string): void {
-    const last = this.messages[this.messages.length - 1];
-    if (last?.kind === "final" && last.presentation === "normal" && last.text.startsWith("__streaming__")) last.text = text;
-    else this.messages.push({ kind: "final", presentation: "normal", text: "__streaming__" + text });
-    const current = this.messages[this.messages.length - 1];
-    if (current.text.startsWith("__streaming__")) current.text = text;
+    if (!this.streamingMessage) {
+      this.streamingMessage = { kind: "final", presentation: "normal", text };
+      this.messages.push(this.streamingMessage);
+    } else {
+      this.streamingMessage.text = text;
+    }
     this.render();
   }
 
