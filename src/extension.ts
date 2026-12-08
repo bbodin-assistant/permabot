@@ -340,8 +340,9 @@ class Permabot {
     if (typeof prompt !== "string" || !prompt.trim()) throw new Error("Prompt must not be empty.");
     if (this.busy) throw new Error("A Permabot request is already running.");
     if (!this.chat && !this.chatView) await this.openChat();
-    if (!this.config || !this.root) throw new Error("Permabot configuration is not available.");
+    if (!this.root) throw new Error("Open a workspace before starting a Permabot conversation.");
     if (!this.selfCheckComplete) await this.runSelfCheck();
+    if (!this.config) throw new Error("Permabot configuration is not available. Create or fix .permabot/config.json.");
     this.busy = true;
     this.streamingMessage = undefined;
     this.messages.push({ kind: "user", presentation: "normal", text: prompt });
