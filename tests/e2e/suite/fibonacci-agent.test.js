@@ -52,7 +52,7 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     assert.equal(fs.existsSync(filePath), false, "The file must not be written before approval.");
     assert.equal(snapshot.pendingChanges[0].path, "fibonacci.py");
     assert.equal(snapshot.pendingChanges[0].operation, "create");
-    assert.match(snapshot.pendingChanges[0].diff, /\\+.*numbers/);
+    assert.match(snapshot.pendingChanges[0].diff, /\+.*numbers/);
     assert.equal(snapshot.pendingChanges[0].status, "pending");
 
     await vscode.commands.executeCommand(
@@ -104,7 +104,7 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     assert.equal(mock.requests[0].model, "mock-coder");
     assert.equal(mock.requests[0].stream, true);
     assert.match(
-      mock.requests[0].messages.map((message) => message.content || "").join("\\n"),
+      mock.requests[0].messages.map((message) => message.content || "").join("\n"),
       /first 10 Fibonacci numbers/
     );
   });
