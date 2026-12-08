@@ -102,6 +102,7 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     );
 
     assert.equal(mock.requests[0].model, "mock-coder");
+    assert.equal(mock.requests[0].reasoning_effort, "high", "Reasoning effort must be sent only after model-show confirms support.");
     assert.equal(mock.requests[0].stream, true);
     assert.match(
       mock.requests[0].messages.map((message) => message.content || "").join("\n"),
