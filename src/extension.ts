@@ -911,10 +911,11 @@ class Permabot {
     const abort = () => controller.abort();
     signal.addEventListener("abort", abort, { once: true });
     let timedOut = false;
+    const requestTimeoutMs = this.config.requestTimeoutMs ?? 120000;
     const timeout = setTimeout(() => {
       timedOut = true;
       controller.abort(new DOMException("Model request timed out", "TimeoutError"));
-    }, this.config.requestTimeoutMs ?? 120000);
+    }, requestTimeoutMs);
     this.setStatus("Waiting for response from model server…");
     let response: Response;
     const requestStartedAt = new Date().toISOString();
@@ -944,6 +945,7 @@ class Permabot {
         this.recordAudit("Model", "Request retry", "The model server did not respond before the configured timeout; retrying the same request once.", "retrying");
         return await this.chatCompletion(signal, timeoutRetries - 1);
       }
+      if (timedOut && !signal.aborted) throw new Error("Model request timed out after " + requestTimeoutMs + " ms; the single automatic retry also timed out.");
       if (controller.signal.aborted) throw new DOMException("Request aborted", "AbortError");
       throw new Error(`Could not connect to the configured model server: ${String(error)}`);
     }
@@ -1021,6 +1023,7 @@ class Permabot {
         this.recordAudit("Model", "Request retry", "The model stream stalled beyond the configured timeout; retrying the same request once.", "retrying");
         return await this.chatCompletion(signal, timeoutRetries - 1);
       }
+      if (timedOut && !signal.aborted) throw new Error("Model response stream timed out after " + requestTimeoutMs + " ms; the single automatic retry also timed out.");
       if (signal.aborted || controller.signal.aborted) throw new DOMException("Request aborted", "AbortError");
       throw error;
     } finally {
