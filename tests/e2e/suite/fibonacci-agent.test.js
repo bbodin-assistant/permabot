@@ -255,7 +255,7 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     await pending;
     const snapshot = await vscode.commands.executeCommand("permabot.testing.getSnapshot");
     assert.equal(snapshot.statusText, "Generation cancelled.");
-    assert.ok(mock.abortedRequests >= 3, "The user cancellation must abort the active HTTP stream.");
+    await waitForCondition(() => mock.abortedRequests >= 3, "The user cancellation must abort the active HTTP stream.");
     assert.ok(snapshot.audit.some(event => event.action === "Response stream interrupted" && event.status === "cancelled"));
   });
 
