@@ -84,6 +84,7 @@ class Permabot {
   private modelSupportsReasoning = false;
   private contextWindowTokens?: number;
   private contextWindowError?: string;
+  private contextWindowSessionId = "";
   private selfCheckComplete = false;
   private streamingMessage?: Message;
   private streamingThinkingMessage?: Message;
@@ -522,7 +523,8 @@ class Permabot {
   }
 
   private async runSelfCheck(): Promise<void> {
-    if (this.selfCheckComplete) return;
+    if (this.selfCheckComplete && this.contextWindowSessionId === this.activeSessionId) return;
+    this.contextWindowSessionId = this.activeSessionId;
     this.contextWindowTokens = undefined;
     this.contextWindowError = undefined;
     this.selfCheckComplete = true;
