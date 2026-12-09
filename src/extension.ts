@@ -516,9 +516,8 @@ class Permabot {
   private async loadModelDetailsForSettings(panel: vscode.WebviewPanel, config: Config, model: string, requestId: number): Promise<void> { await panel.webview.postMessage({type:"modelDetailsLoading",model,requestId}); try { const result = await this.inspectModel(config,model); this.recordAudit("Model server","Settings model-show response",JSON.stringify({model,source:result.source,supportsReasoning:result.supportsReasoning,details:result.details})); await panel.webview.postMessage({type:"modelDetails",model,source:result.source,supportsReasoning:result.supportsReasoning,contextTokens:this.findModelTokenLimit(result.details),requestId}); } catch(error) { this.recordAudit("Model server","Settings model-show failed",String(error),"failed"); await panel.webview.postMessage({type:"modelDetailsError",model,message:String(error),requestId}); } }
 
   private findModelTokenLimit(details: any): number | undefined {
-    // Some compatible servers expose this field with the historical misspelling
-    // "context_lenght", often inside a model-name-keyed object.
-    const keys = new Set(["context_length", "context_lenght", "context_window", "max_context_length", "max_model_len", "max_position_embeddings", "max_sequence_length", "max_seq_length", "max_seq_len", "n_positions", "num_ctx", "n_ctx", "context_size"]);
+    // Context metadata may be nested under the selected model's name.
+    const keys = new Set(["context_length", "context_window", "max_context_length", "max_model_len", "max_position_embeddings", "max_sequence_length", "max_seq_length", "max_seq_len", "n_positions", "num_ctx", "n_ctx", "context_size"]);
     const visit = (value: any): number | undefined => {
       if (!value || typeof value !== "object") return undefined;
       for (const [key, item] of Object.entries(value)) {
