@@ -13,7 +13,7 @@ test("fixed context budgets are accepted when within the model maximum", () => {
 });
 
 test("fixed context budgets above the model maximum are rejected", () => {
-  assert.throws(() => resolveContextWindow(65536, 32768), /65536 tokens.*32768 tokens/);
+  assert.throws(() => resolveContextWindow(65536, 32768), /65,536 tokens.*32,768 tokens/);
 });
 
 test("invalid or unverifiable context budgets are rejected", () => {
