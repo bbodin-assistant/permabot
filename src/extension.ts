@@ -807,9 +807,6 @@ class Permabot {
 
   private async chatCompletion(signal: AbortSignal): Promise<{ content: string; toolCalls: ToolCall[]; protocolError?: string; rawContent?: string }> {
     if (!this.config) throw new Error("Permabot is not configured. Create .permabot/config.json.");
-    if (this.contextWindowError) throw new Error(this.contextWindowError);
-    const contextWindowTokens = this.contextWindowTokens;
-    if (contextWindowTokens === undefined) throw new Error("The model context window has not been resolved. Run the startup model inspection again.");
     const base = this.config.baseUrl.replace(/\/+$/, "");
     const url = base.endsWith("/v1") ? base + "/chat/completions" : base + "/v1/chat/completions";
     const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "text/event-stream" };
