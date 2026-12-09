@@ -87,6 +87,9 @@ class Permabot {
   private streamingMessage?: Message;
   private streamingThinkingMessage?: Message;
   private requestAbort?: AbortController;
+  private activeRequest?: Promise<void>;
+  private interruptedByNewMessage = false;
+  private streamRenderTimer?: ReturnType<typeof setTimeout>;
   private activeProcess?: ChildProcessWithoutNullStreams;
   private cancelRequested = false;
   private readonly output = vscode.window.createOutputChannel("Permabot");
@@ -229,7 +232,7 @@ class Permabot {
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.chatView = view;
-    view.webview.options = { enableScripts: true };
+    view.webview.options = { enableScripts: true, retainContextWhenHidden: true };
     view.webview.html = createChatHtml();
     view.webview.onDidReceiveMessage((message) => this.onChatMessage(message));
     this.render();
@@ -338,13 +341,27 @@ class Permabot {
 
   async submitPrompt(prompt: string): Promise<void> {
     if (typeof prompt !== "string" || !prompt.trim()) throw new Error("Prompt must not be empty.");
-    if (this.busy) throw new Error("A Permabot request is already running.");
+    while (this.busy) {
+      this.interruptedByNewMessage = true;
+      this.requestAbort?.abort();
+      this.cancelPendingActionsForNewPrompt();
+      const active = this.activeRequest;
+      if (!active) throw new Error("The active Permabot operation could not be interrupted.");
+      await active.catch(() => undefined);
+    }
     if (!this.chat && !this.chatView) await this.openChat();
     if (!this.root) throw new Error("Open a workspace before starting a Permabot conversation.");
-    if (!this.selfCheckComplete) await this.runSelfCheck();
     if (!this.config) throw new Error("Permabot configuration is not available. Create or fix .permabot/config.json.");
+    const task = this.executePrompt(prompt);
+    this.activeRequest = task;
+    try { await task; }
+    finally { if (this.activeRequest === task) this.activeRequest = undefined; }
+  }
+
+  private async executePrompt(prompt: string): Promise<void> {
     this.busy = true;
-    this.setStatus("Sending prompt to model server…");
+    this.interruptedByNewMessage = false;
+    this.requestAbort = new AbortController();
     this.streamingMessage = undefined;
     this.streamingThinkingMessage = undefined;
     this.messages.push({ id: crypto.randomUUID(), timestamp: new Date().toISOString(), kind: "user", presentation: "normal", text: prompt });
@@ -352,14 +369,18 @@ class Permabot {
     if(activeSession&&activeSession.title==="New chat")activeSession.title=prompt.trim().slice(0,48);
     this.conversation.push({ role: "user", content: prompt });
     this.messages.push({ id: crypto.randomUUID(), timestamp: new Date().toISOString(), kind: "status", presentation: "muted", text: "Thinking…" });
-    this.render();
-    this.requestAbort = new AbortController();
+    this.setStatus("Preparing request…");
     try {
+      if (!this.selfCheckComplete) await this.runSelfCheck();
+      if (this.requestAbort.signal.aborted) throw new DOMException("Request aborted", "AbortError");
+      this.setStatus("Sending prompt to model server…");
       await this.agentLoop(this.requestAbort.signal);
     } catch (error) {
       if (!(error instanceof Error && error.name === "AbortError")) {
         this.setStatus("Request failed.");
         this.addMessage("final", error instanceof Error ? error.message : String(error), "normal");
+      } else if (this.interruptedByNewMessage) {
+        this.setStatus("Interrupted by a new message.");
       } else {
         this.setStatus("Generation cancelled.");
         this.addMessage("status", "Generation cancelled.", "muted");
@@ -367,9 +388,27 @@ class Permabot {
     } finally {
       this.busy = false;
       this.requestAbort = undefined;
-      if (this.statusText.startsWith("Sending") || this.statusText.startsWith("Receiving") || this.statusText.startsWith("Waiting")) this.setStatus("Ready");
+      if (this.statusText.startsWith("Sending") || this.statusText.startsWith("Receiving") || this.statusText.startsWith("Waiting") || this.statusText.startsWith("Preparing")) this.setStatus("Ready");
       this.render();
     }
+  }
+
+  private cancelPendingActionsForNewPrompt(): void {
+    for (const proposal of this.changes.filter(item => item.status === "pending")) {
+      proposal.status = "cancelled";
+      this.recordAudit("Approval", "File proposal cancelled", proposal.operation + " " + proposal.path, "superseded by new message");
+      this.appendToolResult(proposal.toolCallId, { success: false, cancelled: true, reason: "Superseded by a new user message." });
+    }
+    for (const proposal of this.commands.filter(item => item.status === "pending")) {
+      proposal.status = "cancelled";
+      this.recordAudit("Command", "Command proposal cancelled", proposal.command, "superseded by new message; not executed");
+      if (proposal.toolCallId.startsWith("manual:")) {
+        this.conversation.push({ role: "user", content: "The proposed command was cancelled because a new user message interrupted the previous task. It was not executed: " + proposal.command });
+      } else {
+        this.appendToolResult(proposal.toolCallId, { success: false, cancelled: true, reason: "Superseded by a new user message." });
+      }
+    }
+    this.render();
   }
 
   async acceptChange(id: string): Promise<void> {
@@ -483,6 +522,7 @@ class Permabot {
 
   dispose(): void {
     this.requestAbort?.abort();
+    if (this.streamRenderTimer) clearTimeout(this.streamRenderTimer);
     this.activeProcess?.kill();
     this.chat?.dispose();
     this.terminal?.dispose();
@@ -779,7 +819,9 @@ class Permabot {
         let hasPending = false;
         for (const call of result.toolCalls) {
           this.recordAudit("Tool", "Tool call started", call.function.name + " " + call.function.arguments, "running");
+          if (signal.aborted) throw new DOMException("Request aborted", "AbortError");
           const outcome = await this.handleToolCall(call);
+          if (signal.aborted) throw new DOMException("Request aborted", "AbortError");
           this.recordAudit("Tool", "Tool call finished", call.function.name + " — " + (outcome === "pending" ? "awaiting approval" : (outcome && typeof outcome === "object" && "error" in outcome ? String(outcome.error) : "completed")), outcome === "pending" ? "pending approval" : (outcome && typeof outcome === "object" && "error" in outcome ? "failed" : "completed"));
           if (outcome === "pending") {
             hasPending = true;
@@ -811,12 +853,21 @@ class Permabot {
   private async resumeAgent(): Promise<void> {
     if (this.busy) return;
     this.busy = true;
+    this.interruptedByNewMessage = false;
     this.setStatus("Sending tool results to model server…");
     this.addMessage("status", "Continuing…", "muted");
     this.requestAbort = new AbortController();
-    try { await this.agentLoop(this.requestAbort.signal); }
-    catch (error) { this.addMessage("final", error instanceof Error ? error.message : String(error), "normal"); }
-    finally { this.busy = false; this.requestAbort = undefined; this.render(); }
+    const task = (async () => {
+      try { await this.agentLoop(this.requestAbort!.signal); }
+      catch (error) {
+        if (error instanceof Error && error.name === "AbortError" && this.interruptedByNewMessage) this.setStatus("Interrupted by a new message.");
+        else this.addMessage("final", error instanceof Error ? error.message : String(error), "normal");
+      }
+      finally { this.busy = false; this.requestAbort = undefined; this.render(); }
+    })();
+    this.activeRequest = task;
+    try { await task; }
+    finally { if (this.activeRequest === task) this.activeRequest = undefined; }
   }
 
   private async chatCompletion(signal: AbortSignal): Promise<{ content: string; toolCalls: ToolCall[]; protocolError?: string; rawContent?: string }> {
@@ -1086,12 +1137,20 @@ class Permabot {
     this.render();
   }
 
+  private scheduleStreamRender(): void {
+    if (this.streamRenderTimer) return;
+    this.streamRenderTimer = setTimeout(() => {
+      this.streamRenderTimer = undefined;
+      this.render();
+    }, 60);
+  }
+
   private updateStreamingThinking(delta: string): void {
     if (!this.streamingThinkingMessage || this.streamingThinkingMessage.completedAt) {
       this.streamingThinkingMessage = { id: crypto.randomUUID(), timestamp: new Date().toISOString(), kind: "thinking", presentation: "muted", text: delta, expanded: true };
       this.messages.push(this.streamingThinkingMessage);
     } else this.streamingThinkingMessage.text += delta;
-    this.render();
+    this.scheduleStreamRender();
   }
 
   private updateStreamingFinal(text: string): void {
@@ -1102,7 +1161,7 @@ class Permabot {
     } else {
       this.streamingMessage.text = text;
     }
-    this.render();
+    this.scheduleStreamRender();
   }
 
   private render(): void {
