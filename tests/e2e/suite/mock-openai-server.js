@@ -213,6 +213,21 @@ async function startMockOpenAIServer() {
       sseResponse(response, [textChunk({ content: "I processed the replacement request after interrupting the previous turn." })]);
       return;
     }
+    if (requestCount === 13) {
+      sseResponse(response, [
+        toolCallChunk("call_cancel_pending_command", "propose_command", {
+          command: "echo should-not-run",
+          cwd: ".",
+          explanation: "This proposal should be cancelled by the next user message."
+        }),
+        { id: "mock-chat-completion", object: "chat.completion.chunk", created: 1, model: "mock-coder", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }
+      ]);
+      return;
+    }
+    if (requestCount === 14) {
+      sseResponse(response, [textChunk({ content: "I did not run the cancelled command." })]);
+      return;
+    }
     response.writeHead(500);
     response.end("Unexpected extra model request");
   });
