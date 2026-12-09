@@ -54,6 +54,7 @@ function textChunk(delta) {
 
 async function startMockOpenAIServer() {
   let requestCount = 0;
+  let abortedRequests = 0;
   const requests = [];
 
   const server = http.createServer(async (request, response) => {
@@ -201,6 +202,17 @@ async function startMockOpenAIServer() {
     if (requestCount === 10) {
       sseResponse(response, [textChunk({ content: "Created recovered.txt after validating and approving the file proposal." }),{ id: "mock-chat-completion", object: "chat.completion.chunk", created: 1, model: "mock-coder", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }]); return;
     }
+    if (requestCount === 11) {
+      response.on("close", () => { if (!response.writableEnded) abortedRequests += 1; });
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      if (response.destroyed) return;
+      sseResponse(response, [textChunk({ content: "This delayed response should have been interrupted." })]);
+      return;
+    }
+    if (requestCount === 12) {
+      sseResponse(response, [textChunk({ content: "I processed the replacement request after interrupting the previous turn." })]);
+      return;
+    }
     response.writeHead(500);
     response.end("Unexpected extra model request");
   });
@@ -215,6 +227,7 @@ async function startMockOpenAIServer() {
     baseUrl: "http://127.0.0.1:" + address.port + "/v1",
     requests,
     get requestCount() { return requestCount; },
+    get abortedRequests() { return abortedRequests; },
     close: () => new Promise((resolve, reject) => {
       server.close((error) => error ? reject(error) : resolve());
     })
