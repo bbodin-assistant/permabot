@@ -795,10 +795,9 @@ class Permabot {
     let response: Response;
     const requestStartedAt = new Date().toISOString();
     const requestMessages = [{ role: "system", content: buildSystemPrompt(this.textToolMode) }, ...this.conversation];
-    const estimatedPromptTokens = Math.ceil(Buffer.byteLength(JSON.stringify({ messages: requestMessages, tools: this.textToolMode ? undefined : getToolDefinitions() }), "utf8") / 4);
-    const remainingContextTokens = contextWindowTokens - estimatedPromptTokens;
-    if (remainingContextTokens < 1) throw new Error("The current conversation is estimated to use " + estimatedPromptTokens.toLocaleString() + " tokens, exceeding the selected context budget of " + contextWindowTokens.toLocaleString() + " tokens. Reduce the conversation or increase the context window.");
-    const responseTokenLimit = Math.min(this.config.maxTokens ?? 8192, remainingContextTokens);
+    // The model server is authoritative for prompt tokenization and context overflow.
+    // Do not approximate token counts from UTF-8 bytes; that is model- and template-dependent.
+    const responseTokenLimit = this.config.maxTokens ?? 8192;
     const requestPayload = {
       model: this.config.model, messages: requestMessages,
       ...(this.textToolMode ? {} : { tools: getToolDefinitions(), tool_choice: "auto" }), stream: true,
