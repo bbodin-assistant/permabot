@@ -2,7 +2,7 @@
   "name": "permabot",
   "displayName": "Permabot",
   "description": "A local-first, approval-based coding agent for VS Code.",
-  "version": "0.5.13",
+  "version": "0.5.14",
   "publisher": "bbodin-assistant",
   "license": "UNLICENSED",
   "engines": {
@@ -36,6 +36,10 @@
       {
         "command": "permabot.openSettings",
         "title": "Permabot: Settings"
+      },
+      {
+        "command": "permabot.cancelRequest",
+        "title": "Permabot: Cancel Current Request"
       }
     ],
     "viewsContainers": {
