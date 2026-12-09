@@ -228,6 +228,24 @@ async function startMockOpenAIServer() {
       sseResponse(response, [textChunk({ content: "I did not run the cancelled command." })]);
       return;
     }
+    if (requestCount === 15) {
+      response.on("close", () => { if (!response.writableEnded) abortedRequests += 1; });
+      await new Promise(resolve => setTimeout(resolve, 2500));
+      if (response.destroyed) return;
+      sseResponse(response, [textChunk({ content: "The timeout retry did not abort the stalled request." })]);
+      return;
+    }
+    if (requestCount === 16) {
+      sseResponse(response, [textChunk({ content: "The request succeeded after one timeout retry." })]);
+      return;
+    }
+    if (requestCount === 17) {
+      response.on("close", () => { if (!response.writableEnded) abortedRequests += 1; });
+      await new Promise(resolve => setTimeout(resolve, 30000));
+      if (response.destroyed) return;
+      sseResponse(response, [textChunk({ content: "This response should be cancelled by the user." })]);
+      return;
+    }
     response.writeHead(500);
     response.end("Unexpected extra model request");
   });
