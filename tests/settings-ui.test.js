@@ -2,33 +2,66 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { createSettingsHtml } = require("../out/webview/html");
 
-test("settings page script is valid and initial config is shown immediately", () => {
-  const config = {
-    provider: "openai-compatible", baseUrl: "https://models.example.test/v1", model: "coder-large",
-    apiKeyEnv: "PERMABOT_API_KEY", temperature: 0.2, maxTokens: 16384, requestTimeoutMs: 120000, reasoningEffort: "high"
-  };
+function createPage(config) {
   const html = createSettingsHtml(config);
-  const script = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)?.[1];
+  const script = html.match(/<script nonce="[^"]+">([\\s\\S]*?)<\\/script>/)?.[1];
   assert.ok(script, "settings script exists");
   assert.doesNotThrow(() => new Function(script), "generated settings script must parse");
-  assert.match(script, /const initial=\{"provider":"openai-compatible","baseUrl":"https:\/\/models\.example\.test\/v1","model":"coder-large"/);
-  assert.match(script, /if\(initial\.model\)modelEl\.innerHTML/);
-  assert.match(script, /function preview\(\)/);
-  assert.match(script, /document\.getElementById\("refresh"\)\.onclick=refreshModels/);
-  assert.match(script, /type:"refreshModels"/);
-  assert.match(script, /d\.capabilities/);
-  assert.match(script, /d\.supportedParameters/);
-  assert.match(script, /Maximum context window:/);
-  assert.doesNotMatch(html, /contextWindow|Context window \(tokens\)/);
+
+  class Element {
+    constructor(id) { this.id=id; this.value=""; this.textContent=""; this.disabled=false; this.listeners={}; this.options=[]; this._innerHTML=""; }
+    addEventListener(type, callback) { this.listeners[type]=callback; }
+    set innerHTML(markup) {
+      this._innerHTML=markup;
+      this.options=[...markup.matchAll(/<option value="([^"]*)">/g)].map(match=>({value:match[1]}));
+      if(this.options.length && !this.options.some(option=>option.value===this.value)) this.value=this.options[0].value;
+    }
+    get innerHTML() { return this._innerHTML; }
+  }
+  const elements = new Map();
+  const document = { getElementById(id) { if(!elements.has(id)) elements.set(id,new Element(id)); return elements.get(id); } };
+  const posted=[];
+  let messageHandler;
+  const window = { addEventListener(type,callback) { if(type==="message") messageHandler=callback; } };
+  const api = { postMessage(message) { posted.push(message); } };
+  new Function("acquireVsCodeApi","document","window",script)(()=>api,document,window);
+  return {elements,posted,send(data){messageHandler({data});}};
+}
+
+test("settings initialize the preview from the existing configuration and refresh on click", () => {
+  const config = {
+    provider:"openai-compatible",baseUrl:"https://models.example.test/v1",model:"coder-large",
+    apiKeyEnv:"PERMABOT_API_KEY",temperature:0.2,maxTokens:16384,requestTimeoutMs:120000,reasoningEffort:"high"
+  };
+  const page=createPage(config);
+  const preview=page.elements.get("json").value;
+  for(const [key,value] of Object.entries(config)) assert.ok(preview.includes('"'+key+'": '+JSON.stringify(value)), "preview includes "+key);
+  assert.equal(page.elements.get("model").value,"coder-large");
+  assert.equal(page.posted[0].type,"refreshModels");
+  assert.equal(page.posted[0].config.baseUrl,config.baseUrl);
+
+  page.elements.get("baseUrl").value="https://other.example.test/v1";
+  page.elements.get("refresh").onclick();
+  assert.equal(page.posted.at(-1).type,"refreshModels");
+  assert.equal(page.posted.at(-1).config.baseUrl,"https://other.example.test/v1");
 });
 
-test("model discovery failure retains the configured model and refresh remains retryable", () => {
-  const html = createSettingsHtml({
-    provider: "openai-compatible", baseUrl: "http://localhost:8000/v1", model: "configured-model",
-    apiKeyEnv: "PERMABOT_API_KEY", temperature: 0.2, maxTokens: 8192, requestTimeoutMs: 120000, reasoningEffort: "high"
-  });
-  const script = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
-  assert.doesNotThrow(() => new Function(script));
-  assert.match(script, /models=selected\?\[selected\]:\[\]/);
-  assert.match(script, /configured model retained/);
+test("model discovery populates choices and model capabilities; failure retains current model", () => {
+  const config = {
+    provider:"openai-compatible",baseUrl:"http://localhost:8000/v1",model:"configured-model",
+    apiKeyEnv:"PERMABOT_API_KEY",temperature:0.2,maxTokens:8192,requestTimeoutMs:120000,reasoningEffort:"high"
+  };
+  const page=createPage(config);
+  page.send({type:"models",requestId:1,selected:"configured-model",models:["configured-model","other-model"],baseUrl:config.baseUrl});
+  assert.equal(page.elements.get("model").value,"configured-model");
+  assert.ok(page.posted.some(message=>message.type==="selectModel"&&message.model==="configured-model"));
+  page.send({type:"modelDetails",requestId:1,model:"configured-model",source:"GET /v1/models/{id}",contextTokens:65536,capabilities:["tools","reasoning"],supportedParameters:["temperature","reasoning_effort"],supportsReasoning:true});
+  assert.match(page.elements.get("modelInfo").textContent,/65,536 tokens/);
+  assert.match(page.elements.get("modelInfo").textContent,/tools, reasoning/);
+  assert.match(page.elements.get("modelInfo").textContent,/temperature, reasoning_effort/);
+
+  page.send({type:"modelsError",requestId:1,selected:"configured-model",message:"Connection refused"});
+  assert.equal(page.elements.get("model").value,"configured-model");
+  assert.deepEqual(page.elements.get("model").options.map(option=>option.value),["configured-model"]);
+  assert.match(page.elements.get("refreshStatus").textContent,/configured model retained/);
 });
