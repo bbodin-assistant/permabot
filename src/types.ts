@@ -2,7 +2,7 @@ export type Message = { kind: "thinking" | "final" | "user" | "status" | "reques
 export type Change = {
   id: string; path: string; operation: "create" | "update" | "delete";
   original: string | null; content: string | null; originalHash: string | null;
-  diff: string; status: "pending" | "accepted" | "rejected" | "applied" | "failed";
+  diff: string; status: "pending" | "accepted" | "rejected" | "applied" | "failed" | "cancelled";
   toolCallId: string; toolName: string; toolArguments: string;
 };
 export type PendingCommand = {
