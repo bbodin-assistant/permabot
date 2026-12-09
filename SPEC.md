@@ -203,7 +203,8 @@ Example:
 | `apiKeyEnv` | No | Environment variable holding API key |
 | `model` | Yes | Server model ID |
 | `temperature` | No | Sampling temperature |
-| `maxTokens` | No | Maximum response tokens |
+| `maxTokens` | No | Maximum response-generation tokens (`max_tokens`) |
+| `contextWindow` | No | Context budget: `max` (default, model-reported maximum) or a fixed positive token count not exceeding the model maximum |
 | `requestTimeoutMs` | No | Request timeout |
 | `reasoningEffort` | No | `low`, `medium`, or `high`; default `high` |
 
@@ -400,3 +401,15 @@ Acceptance criteria for these capabilities:
 
 These capabilities must be delivered with tests for permission bypass attempts, sandbox boundaries, rollback conflicts, context-budget handling, verification truthfulness, language-server failures, external-tool policy enforcement, and subagent isolation/concurrency. Update the implementation and tests alongside this specification; this section does not imply that any roadmap capability is already implemented.
 
+
+
+## 19. Model-aware context window configuration
+
+- The effective default is `contextWindow: "max"`; users do not need to enter a token count.
+- At the beginning of each session, inspect the selected model using the configured API (`POST /api/show`, falling back to `GET /v1/models/{id}`) and extract its advertised context-window limit.
+- In automatic mode, resolve the session context budget to the model-reported maximum.
+- Allow a fixed positive integer context budget. Reject configuration save and session startup if that value exceeds the model-reported maximum; include both values in the error.
+- If the server does not report a usable maximum, do not guess. Automatic and fixed modes fail clearly because the upper bound cannot be verified.
+- Keep the context budget separate from `maxTokens` / API `max_tokens`, which controls generated response tokens.
+- Before each request, estimate prompt size, reject prompts that exceed the selected context budget, and cap `max_tokens` to the remaining context budget.
+- Tests cover automatic resolution, fixed values, invalid values, unknown model limits, and fixed values greater than the model maximum.
