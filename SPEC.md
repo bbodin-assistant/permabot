@@ -411,5 +411,5 @@ These capabilities must be delivered with tests for permission bypass attempts, 
 - Allow a fixed positive integer context budget. Reject configuration save and session startup if that value exceeds the model-reported maximum; include both values in the error.
 - If the server does not report a usable maximum, do not guess. Automatic and fixed modes fail clearly because the upper bound cannot be verified.
 - Keep the context budget separate from `maxTokens` / API `max_tokens`, which controls generated response tokens.
-- Before each request, estimate prompt size, reject prompts that exceed the selected context budget, and cap `max_tokens` to the remaining context budget.
+- Do not estimate prompt tokens from bytes or characters. The model server owns tokenization, chat-template overhead, and prompt-overflow handling; use its reported model context maximum as the authoritative limit. Keep `maxTokens` as the independent response-token limit.
 - Tests cover automatic resolution, fixed values, invalid values, unknown model limits, and fixed values greater than the model maximum.
