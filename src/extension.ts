@@ -5,7 +5,7 @@ import * as crypto from "node:crypto";
 import { spawn, spawnSync, ChildProcessWithoutNullStreams } from "node:child_process";
 import * as os from "node:os";
 import { compareVersions } from "./version";
-import { createDefaultConfig, resolveContextWindow, type Config } from "./config/config";
+import { createDefaultConfig, type Config } from "./config/config";
 import type { Message, Change, PendingCommand, TerminalRun, Snapshot, ToolCall } from "./types";
 import { getToolDefinitions, buildSystemPrompt } from "./agent/tools";
 import { makeUnifiedDiff, hashContent } from "./workspace/diff";
@@ -83,8 +83,6 @@ class Permabot {
   private reasoningEffortSupported = true;
   private modelSupportsReasoning = false;
   private contextWindowTokens?: number;
-  private contextWindowError?: string;
-  private contextWindowSessionId = "";
   private selfCheckComplete = false;
   private streamingMessage?: Message;
   private streamingThinkingMessage?: Message;
@@ -277,7 +275,6 @@ class Permabot {
       "permabot.settings", "Permabot Settings", vscode.ViewColumn.Active,
       { enableScripts: true, retainContextWhenHidden: true }
     );
-    panel.webview.html = createSettingsHtml(current);
     panel.webview.onDidReceiveMessage(async (message) => {
       if (message.type === "close") { panel.dispose(); return; }
       if (message.type === "ready" || message.type === "refreshModels") { if (message.config) current = { ...current, ...message.config }; const requestId = Number.isInteger(message.requestId) ? message.requestId : ++this.settingsModelRequestId; this.settingsModelRequestId = Math.max(this.settingsModelRequestId, requestId); await this.loadModelsForSettings(panel, current, requestId); return; }
@@ -292,14 +289,10 @@ class Permabot {
             typeof value.temperature !== "number" || !Number.isFinite(value.temperature) ||
             value.temperature < 0 || value.temperature > 2 ||
             typeof value.maxTokens !== "number" || !Number.isInteger(value.maxTokens) || value.maxTokens < 1 ||
-            !(value.contextWindow === undefined || value.contextWindow === "max" || (typeof value.contextWindow === "number" && Number.isSafeInteger(value.contextWindow) && value.contextWindow >= 1)) ||
             typeof value.requestTimeoutMs !== "number" || !Number.isInteger(value.requestTimeoutMs) || value.requestTimeoutMs < 1000 ||
             !["low", "medium", "high"].includes(value.reasoningEffort ?? "high")) {
           throw new Error("Check the provider, HTTP(S) base URL, model, and numeric settings.");
         }
-        const modelInspection = await this.inspectModel(value, value.model);
-        const modelMaximum = this.findModelTokenLimit(modelInspection.details);
-        resolveContextWindow(value.contextWindow, modelMaximum);
         fs.mkdirSync(path.dirname(file), { recursive: true });
         const serialized = JSON.stringify(value, null, 2) + "\n";
         const temp = file + ".tmp";
@@ -313,6 +306,7 @@ class Permabot {
         await panel.webview.postMessage({ type: "error", message: error instanceof Error ? error.message : String(error) });
       }
     });
+    panel.webview.html = createSettingsHtml(current);
   }
 
   async createConfiguration(): Promise<void> {
@@ -512,8 +506,35 @@ class Permabot {
       supportsReasoning: capabilities.some(x => x === "reasoning" || x === "thinking") || parameters.includes("reasoning_effort") || hasFlag(details)
     };
   }
-  private async loadModelsForSettings(panel: vscode.WebviewPanel, config: Config, requestId: number): Promise<void> { const url=this.apiBaseUrl(config)+"/models"; this.recordAudit("Model server","Settings model-list request",url,"running"); try { const r = await fetch(url, { headers: this.apiHeaders(config), signal: AbortSignal.timeout(10000) }); if (!r.ok) throw new Error("HTTP " + r.status + " " + (await r.text()).slice(0,300)); const p = await r.json() as {data?: Array<{id?:string}>}; const models = Array.isArray(p.data) ? p.data.map(x => x.id).filter((x): x is string => !!x) : []; this.recordAudit("Model server","Settings model-list response",JSON.stringify({url,count:models.length,models})); await panel.webview.postMessage({type:"models",models,selected:config.model,requestId,baseUrl:config.baseUrl}); } catch (error) { this.recordAudit("Model server","Settings model-list failed",String(error),"failed"); await panel.webview.postMessage({type:"modelsError",message:"Could not load /v1/models from " + config.baseUrl + ": " + String(error),requestId}); } }
-  private async loadModelDetailsForSettings(panel: vscode.WebviewPanel, config: Config, model: string, requestId: number): Promise<void> { await panel.webview.postMessage({type:"modelDetailsLoading",model,requestId}); try { const result = await this.inspectModel(config,model); this.recordAudit("Model server","Settings model-show response",JSON.stringify({model,source:result.source,supportsReasoning:result.supportsReasoning,details:result.details})); await panel.webview.postMessage({type:"modelDetails",model,source:result.source,supportsReasoning:result.supportsReasoning,contextTokens:this.findModelTokenLimit(result.details),requestId}); } catch(error) { this.recordAudit("Model server","Settings model-show failed",String(error),"failed"); await panel.webview.postMessage({type:"modelDetailsError",model,message:String(error),requestId}); } }
+  private async loadModelsForSettings(panel: vscode.WebviewPanel, config: Config, requestId: number): Promise<void> {
+    const url = this.apiBaseUrl(config) + "/models";
+    this.recordAudit("Model server", "Settings model-list request", url, "running");
+    try {
+      const response = await fetch(url, { headers: this.apiHeaders(config), signal: AbortSignal.timeout(10000) });
+      if (!response.ok) throw new Error("HTTP " + response.status + " " + (await response.text()).slice(0, 300));
+      const payload = await response.json() as any;
+      const entries = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload?.models) ? payload.models : Array.isArray(payload) ? payload : [];
+      const models = [...new Set(entries.map((item: any) => typeof item === "string" ? item : item?.id ?? item?.name).filter((id: unknown): id is string => typeof id === "string" && !!id.trim()))];
+      this.recordAudit("Model server", "Settings model-list response", JSON.stringify({url,count:models.length,models}));
+      await panel.webview.postMessage({type:"models",models,selected:config.model,requestId,baseUrl:config.baseUrl});
+    } catch (error) {
+      this.recordAudit("Model server", "Settings model-list failed", String(error), "failed");
+      await panel.webview.postMessage({type:"modelsError",message:"Could not load models from " + url + ": " + String(error),requestId,selected:config.model});
+    }
+  }
+
+  private async loadModelDetailsForSettings(panel: vscode.WebviewPanel, config: Config, model: string, requestId: number): Promise<void> {
+    await panel.webview.postMessage({type:"modelDetailsLoading",model,requestId});
+    try {
+      const result = await this.inspectModel(config,model);
+      const contextTokens = this.findModelTokenLimit(result.details);
+      this.recordAudit("Model server","Settings model-show response",JSON.stringify({model,source:result.source,supportsReasoning:result.supportsReasoning,capabilities:result.capabilities,supportedParameters:result.supportedParameters,contextTokens}));
+      await panel.webview.postMessage({type:"modelDetails",model,source:result.source,supportsReasoning:result.supportsReasoning,capabilities:result.capabilities,supportedParameters:result.supportedParameters,contextTokens,requestId});
+    } catch(error) {
+      this.recordAudit("Model server","Settings model-show failed",String(error),"failed");
+      await panel.webview.postMessage({type:"modelDetailsError",model,message:String(error),requestId});
+    }
+  }
 
   private findModelTokenLimit(details: any): number | undefined {
     // Context metadata may be nested under the selected model's name.
@@ -533,10 +554,8 @@ class Permabot {
   }
 
   private async runSelfCheck(): Promise<void> {
-    if (this.selfCheckComplete && this.contextWindowSessionId === this.activeSessionId) return;
-    this.contextWindowSessionId = this.activeSessionId;
+    if (this.selfCheckComplete) return;
     this.contextWindowTokens = undefined;
-    this.contextWindowError = undefined;
     this.selfCheckComplete = true;
     this.setStatus("Running startup self-check…");
     this.recordAudit("Self-check","Started","Local environment and server capability checks");
@@ -568,7 +587,7 @@ class Permabot {
     report.push("- Available: " + availableCommands.length + "/" + checks.length + (availableCommands.length ? " (" + availableCommands.join(", ") + ")" : ""));
     const config = this.config;
     if (config) {
-      try { const inspection = await this.inspectModel(config, config.model); this.modelSupportsReasoning = inspection.supportsReasoning; report.push("- Model: " + config.model + " · reasoning: " + (this.modelSupportsReasoning ? "supported" : "not advertised")); report.push("- Advertised capabilities: " + (inspection.capabilities.length ? inspection.capabilities.join(", ") : "none reported")); report.push("- Supported API parameters: " + (inspection.supportedParameters.length ? inspection.supportedParameters.join(", ") : "none reported")); const contextTokens = this.findModelTokenLimit(inspection.details); this.contextWindowError = undefined; try { this.contextWindowTokens = resolveContextWindow(config.contextWindow, contextTokens); report.push("- Context window: " + this.contextWindowTokens.toLocaleString() + " tokens selected (" + (config.contextWindow === undefined || config.contextWindow === "max" ? "model maximum" : "fixed") + "; model maximum " + (contextTokens?.toLocaleString() ?? "unknown") + ")"); } catch (contextError) { this.contextWindowTokens = undefined; this.contextWindowError = contextError instanceof Error ? contextError.message : String(contextError); report.push("- Context window configuration error: " + this.contextWindowError); } report.push("- Metadata source: " + inspection.source); this.recordAudit("Model server", "Model show response", JSON.stringify({model:config.model,source:inspection.source,supportsReasoning:inspection.supportsReasoning,capabilities:inspection.capabilities,supportedParameters:inspection.supportedParameters,details:inspection.details}), "completed"); } catch (error) { this.modelSupportsReasoning = false; this.contextWindowTokens = undefined; this.contextWindowError = "Could not inspect the selected model context limit: " + String(error); report.push("- Model details unavailable: " + String(error)); this.recordAudit("Model server","Model show failed",String(error),"failed"); }
+      try { const inspection = await this.inspectModel(config, config.model); this.modelSupportsReasoning = inspection.supportsReasoning; report.push("- Model: " + config.model + " · reasoning: " + (this.modelSupportsReasoning ? "supported" : "not advertised")); report.push("- Advertised capabilities: " + (inspection.capabilities.length ? inspection.capabilities.join(", ") : "none reported")); report.push("- Supported API parameters: " + (inspection.supportedParameters.length ? inspection.supportedParameters.join(", ") : "none reported")); const contextTokens = this.findModelTokenLimit(inspection.details); this.contextWindowTokens = contextTokens; report.push("- Model context window: " + (contextTokens ? contextTokens.toLocaleString() + " tokens (reported maximum)" : "not reported by server")); report.push("- Metadata source: " + inspection.source); this.recordAudit("Model server", "Model show response", JSON.stringify({model:config.model,source:inspection.source,supportsReasoning:inspection.supportsReasoning,capabilities:inspection.capabilities,supportedParameters:inspection.supportedParameters,details:inspection.details}), "completed"); } catch (error) { this.modelSupportsReasoning = false; this.contextWindowTokens = undefined; report.push("- Model details unavailable: " + String(error)); this.recordAudit("Model server","Model show failed",String(error),"failed"); }
       const base = config.baseUrl.replace(/\/+$/, "");
       const apiBase = base.endsWith("/v1") ? base : base + "/v1";
       const modelsUrl = apiBase + "/models";
@@ -634,7 +653,6 @@ class Permabot {
       model: settings.get<string>("model", "your-model-id"),
       temperature: settings.get<number>("temperature", 0.2),
       maxTokens: settings.get<number>("maxTokens", 8192),
-      contextWindow: settings.get<string>("contextWindow", "max").trim().toLowerCase() === "max" ? "max" : Number(settings.get<string>("contextWindow", "max")),
       requestTimeoutMs: settings.get<number>("requestTimeoutMs", 120000),
       reasoningEffort: settings.get<"low" | "medium" | "high">("reasoningEffort", "high")
     });
