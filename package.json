@@ -112,6 +112,11 @@
           ],
           "default": "high",
           "description": "Default reasoning effort sent to compatible model servers."
+        },
+        "permabot.contextWindow": {
+          "type": "string",
+          "default": "max",
+          "description": "Context budget: max uses the selected model reported maximum; enter a positive token count to use a fixed budget."
         }
       }
     }
@@ -122,7 +127,7 @@
     "vscode:prepublish": "npm run compile",
     "test:e2e": "npm --prefix tests/e2e test",
     "package": "npm run compile && vsce package",
-    "test:update": "npm run compile && node --test tests/update-check.test.js tests/tool-support.test.js tests/text-tool-protocol.test.js tests/settings-ui.test.js"
+    "test:update": "npm run compile && node --test tests/update-check.test.js tests/tool-support.test.js tests/text-tool-protocol.test.js tests/settings-ui.test.js tests/context-window.test.js"
   },
   "devDependencies": {
     "@types/node": "^20.14.10",
