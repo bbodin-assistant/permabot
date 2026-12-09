@@ -24,6 +24,8 @@ Permabot is a VS Code coding assistant backed by a user-configured OpenAI-compat
 - Render exactly one timestamp per transcript entry. The renderer owns the timestamp; message text must not duplicate it.
 - The More Actions control is rendered as `...`; its menu opens anchored directly below the control, not centered on screen.
 - Switching tabs or hiding/revealing the view must preserve the active session and its transcript; the sidebar webview must retain its context while hidden, and the extension host must restore the latest snapshot if VS Code recreates it.
+- The Cancel control and `Permabot: Cancel Current Request` command abort the active model request or terminate the currently running approved command. Cancellation must be handled explicitly by the extension host, clear the busy state, close the response stream, and leave the session usable.
+- `requestTimeoutMs` applies to the complete model exchange, including response streaming. On timeout, abort and close the stalled request, then retry the identical request once. A second timeout is reported as a failure. User cancellation and interruption by a newer prompt must never trigger an automatic retry.
 - Enter sends; Shift+Enter inserts a newline. New submissions are accepted during generation: abort the active model stream, cancel all unapproved file/command proposals from that turn, then continue with the new user message in the same conversation. Already approved/running shell processes are not silently treated as pending proposals. Stream updates must be throttled to avoid rebuilding the full transcript for every token.
 
 ## 3. Sessions and conversation history
