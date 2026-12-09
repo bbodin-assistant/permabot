@@ -13,7 +13,7 @@ npm run compile
 
 Open this repository in VS Code. Permabot automatically reveals its Activity Bar view on startup by default (`permabot.autoOpen`). Disable that setting if you prefer to open it manually.
 
-Use the **…** action in the Permabot view title to open the actions menu, then choose **Settings** or **Check for Updates**. Settings creates or edits `.permabot/config.json` in a visual form with a live JSON preview. The model selector is populated from `/v1/models`; the Refresh control beside Base URL reloads models from the current field value without saving first. The Base URL field is initialized from `.permabot/config.json`, falling back to the VS Code `permabot.baseUrl` setting. Selecting a model fetches metadata from `/api/show` (or `/v1/models/{id}`) and displays concise capability information, including reasoning support and the maximum context-window size when reported. Context window defaults to `max`; a fixed positive token count is validated against the model maximum when saving and again at session startup. Permabot uses the maximum reported by the model server directly and does not estimate prompt tokens locally; the server handles actual tokenization and context overflow. Reasoning effort is enabled only when the model explicitly advertises support. You can alternatively create the file with **Permabot: Create Configuration**:
+Use the **…** action in the Permabot view title to open the actions menu, then choose **Settings** or **Check for Updates**. Settings creates or edits `.permabot/config.json` in a visual form with a live JSON preview. The model selector is populated from `/v1/models`; the Refresh control beside Base URL reloads models from the current field value without saving first. The Base URL field is initialized from `.permabot/config.json`, falling back to the VS Code `permabot.baseUrl` setting. Selecting a model fetches metadata from `/api/show` (or `/v1/models/{id}`) and displays advertised capabilities, supported API parameters, reasoning support, and maximum context-window size when reported. Context-window size is read-only model metadata, not a configurable setting. Reasoning effort is enabled only when the model explicitly advertises support. You can alternatively create the file with **Permabot: Create Configuration**:
 
 ```json
 {
@@ -23,7 +23,6 @@ Use the **…** action in the Permabot view title to open the actions menu, then
   "model": "your-model-id",
   "temperature": 0.2,
   "maxTokens": 8192,
-  "contextWindow": "max",
   "requestTimeoutMs": 120000,
   "reasoningEffort": "high"
 }
@@ -45,7 +44,7 @@ The test verifies streamed reasoning/final output, approval-gated file creation,
 
 ## Current prototype
 
-At the beginning of the first conversation, Permabot runs a self-check and presents one concise chat entry summarizing the OS, workspace, available local commands, configured model, reasoning support, maximum context window when available, the selected context budget, and chat/streaming/tool compatibility. Individual probe results remain in structured audit records rather than flooding the chat. If the server rejects API tools, Permabot switches to its local text-command protocol.
+At the beginning of the first conversation, Permabot runs a self-check and presents one concise chat entry summarizing the OS, workspace, available local commands, configured model, reasoning support, maximum context window when available, and chat/streaming/tool compatibility. Individual probe results remain in structured audit records rather than flooding the chat. If the server rejects API tools, Permabot switches to its local text-command protocol.
 
 Chat sessions are persisted per VS Code workspace, can be created, renamed, switched, and deleted, and display local timestamps for each message. The activity transcript records workspace reads/listings/searches, tool calls, model requests, self-check subprocesses, file approvals, and command lifecycle events. Shell output is separated into stdout and stderr. A command is only reported as completed when the spawned process exits with code 0; a model claim is not execution evidence. Ordinary conversational prompts are prevented from invoking workspace tools. Assistant text is streamed incrementally; provider-supplied thinking appears live in an expanded Model notes section and collapses when the final answer begins. Each model request is retained in a timestamped expandable transcript block showing the exact JSON request body, endpoint, and headers with authorization redacted. Tool payloads are validated before dispatch; malformed text-protocol responses trigger at most one audited format-correction retry and never execute as-is. See [SPEC.md](SPEC.md) for the MVP contract.
 
