@@ -235,6 +235,8 @@ class Permabot {
     view.webview.options = { enableScripts: true };
     view.webview.html = createChatHtml();
     view.webview.onDidReceiveMessage((message) => this.onChatMessage(message));
+    view.onDidChangeVisibility(() => { if (view.visible) this.render(); });
+    view.onDidDispose(() => { if (this.chatView === view) this.chatView = undefined; });
     this.render();
   }
 
