@@ -56,7 +56,7 @@ Display timestamps for sent and received messages. Tool activity entries must al
 - Before using a configured model, query `GET /v1/models` and verify the selected model ID.
 - Populate the Settings model selector from the server's live `/v1/models` response.
 - On model selection, call `POST /api/show` where available, then fall back to `GET /v1/models/{id}`.
-- Display concise selected-model facts and the endpoint used in Settings: advertised capabilities, supported API parameters, reasoning support, context-window/token limit when provided, and metadata source. Context-window size is read-only model metadata, never a user-configurable setting. Keep verbose raw model-show payloads out of the chat transcript.
+- Display concise selected-model facts and the endpoint used in Settings: architecture and its matching `<architecture>.context_length` value from `/api/show` model metadata, family, parameter size, quantization, format, advertised capabilities, supported API parameters, reasoning support, and metadata source. Context-window size is read-only model metadata, never a user-configurable setting. Keep verbose raw model-show payloads out of the chat transcript.
 - Determine reasoning support only from explicit metadata: `reasoning`/`thinking` capabilities, a supported `reasoning_effort` parameter, or an explicit boolean capability flag. Never infer support from model names.
 - Enable reasoning-effort selection only when support is explicitly advertised; otherwise disable it and explain why.
 - Inspect the selected model before the first chat request after startup or a model change. Send `reasoning_effort` only when model support is confirmed and the server has not rejected the parameter.
@@ -73,7 +73,7 @@ Display timestamps for sent and received messages. Tool activity entries must al
 - If the text tool protocol is malformed, suppress the raw marker, record the validation failure, and perform at most one bounded format-correction retry with explicit feedback. If the retry is invalid, stop and state that no action was taken.
 - For schema-invalid native or text tool arguments, return a structured validation error to the model for correction; never execute the invalid call.
 - Record validation failures, retry attempts, and outcomes in the visible audit trail.
-- Present the startup self-check as one concise chat message, not one chat message per internal probe. Keep per-probe subprocess and HTTP evidence in the structured audit record. Summarize OS/workspace/Node, available local tools, configured model, reasoning support, context-window size when known, and chat/SSE/tool compatibility.
+- Present the startup self-check as one concise chat message, not one chat message per internal probe. Keep per-probe subprocess and HTTP evidence in the structured audit record. Summarize OS/workspace, available local commands without a Node.js runtime/version line or a fraction of detected commands, configured model, architecture-derived context length, reasoning support, and chat/SSE/tool compatibility.
 - Never dump the complete `/api/show` response into the chat transcript. The chat summary must surface important model capabilities, especially reasoning support and context-window/token size when available.
 
 ## 6. Thinking and reasoning effort
