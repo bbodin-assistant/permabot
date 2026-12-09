@@ -217,6 +217,16 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     assert.equal(snapshot.pendingCommands.some(command => command.status === "pending"), false);
     assert.equal(snapshot.pendingChanges.some(change => change.status === "pending"), false);
   });
+  test("a new message cancels unapproved command proposals", async function () {
+    await vscode.commands.executeCommand("permabot.testing.newSession");
+    await vscode.commands.executeCommand("permabot.testing.submitPrompt", "Run a command for me.");
+    let snapshot = await waitForSnapshot(state => state.pendingCommands?.some(command => command.command === "echo should-not-run" && command.status === "pending"));
+    const pending = snapshot.pendingCommands.find(command => command.command === "echo should-not-run");
+    await vscode.commands.executeCommand("permabot.testing.submitPrompt", "Do not run it; tell me the result instead.");
+    snapshot = await waitForSnapshot(state => state.messages?.some(message => message.kind === "final" && /did not run the cancelled command/.test(message.text)));
+    assert.equal(snapshot.pendingCommands.find(command => command.id === pending.id).status, "cancelled");
+    assert.equal(snapshot.terminal.runs.some(run => run.command === "echo should-not-run"), false);
+  });
 
 });
 
