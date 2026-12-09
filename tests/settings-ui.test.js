@@ -59,6 +59,10 @@ test("model discovery populates choices and model capabilities; failure retains 
   assert.ok(page.posted.some(message=>message.type==="selectModel"&&message.model==="configured-model"));
   page.send({type:"modelDetails",requestId:1,model:"configured-model",source:"GET /v1/models/{id}",contextTokens:65536,capabilities:["tools","reasoning"],supportedParameters:["temperature","reasoning_effort"],supportsReasoning:true});
   assert.match(page.elements.get("modelInfo").textContent,/65,536 tokens/);
+  page.send({type:"modelDetails",requestId:1,model:"configured-model",source:"POST /api/show",contextTokens:65536,modelMetadata:{architecture:"gemma3",family:"gemma",parameterSize:"27B",quantization:"Q4_K_M",format:"gguf",embeddingLength:5376,blockCount:62},capabilities:["tools","reasoning"],supportedParameters:["temperature","reasoning_effort"],supportsReasoning:true});
+  assert.match(page.elements.get("modelInfo").textContent,/Architecture: gemma3/);
+  assert.match(page.elements.get("modelInfo").textContent,/Parameter size: 27B/);
+  assert.match(page.elements.get("modelInfo").textContent,/Quantization: Q4_K_M/);
   assert.match(page.elements.get("modelInfo").textContent,/tools, reasoning/);
   assert.match(page.elements.get("modelInfo").textContent,/temperature, reasoning_effort/);
 
