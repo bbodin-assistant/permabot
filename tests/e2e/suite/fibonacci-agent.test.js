@@ -184,6 +184,20 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     assert.equal(resumed.activeSessionId, sessionId);
     assert.ok(resumed.messages.some(message => /Who are you/.test(message.text)));
   });
+  test("a new message interrupts the active model request and continues the same conversation", async function () {
+    await vscode.commands.executeCommand("permabot.testing.newSession");
+    const first = vscode.commands.executeCommand("permabot.testing.submitPrompt", "Start a slow turn that I will interrupt.");
+    await waitForCondition(() => mock.requestCount >= 11, "The slow model request was not received.");
+    await vscode.commands.executeCommand("permabot.testing.submitPrompt", "Replace that with the new request.");
+    await first;
+    const snapshot = await waitForSnapshot(state => state.messages?.some(message => message.kind === "final" && /processed the replacement request/.test(message.text)));
+    assert.ok(snapshot.messages.some(message => message.kind === "user" && /slow turn/.test(message.text)));
+    assert.ok(snapshot.messages.some(message => message.kind === "user" && /Replace that/.test(message.text)));
+    assert.ok(mock.abortedRequests >= 1, "The previous streaming HTTP response must be aborted.");
+    assert.equal(snapshot.pendingCommands.some(command => command.status === "pending"), false);
+    assert.equal(snapshot.pendingChanges.some(change => change.status === "pending"), false);
+  });
+
   test("repairs malformed text-tool output once and never executes an invalid payload", async function () {
     const filePath = path.join(workspaceRoot, "recovered.txt");
     assert.equal(fs.existsSync(filePath), false);
