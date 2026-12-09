@@ -60,8 +60,9 @@ test("model discovery populates choices and model capabilities; failure retains 
   assert.match(page.elements.get("modelInfo").textContent,/tools, reasoning/);
   assert.match(page.elements.get("modelInfo").textContent,/temperature, reasoning_effort/);
 
-  page.send({type:"modelsError",requestId:1,selected:"configured-model",message:"Connection refused"});
-  assert.equal(page.elements.get("model").value,"configured-model");
-  assert.deepEqual(page.elements.get("model").options.map(option=>option.value),["configured-model"]);
-  assert.match(page.elements.get("refreshStatus").textContent,/configured model retained/);
+  const failed=createPage(config);
+  failed.send({type:"modelsError",requestId:1,selected:"configured-model",message:"Connection refused"});
+  assert.equal(failed.elements.get("model").value,"configured-model");
+  assert.deepEqual(failed.elements.get("model").options.map(option=>option.value),["configured-model"]);
+  assert.match(failed.elements.get("refreshStatus").textContent,/configured model retained/);
 });
