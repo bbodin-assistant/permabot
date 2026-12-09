@@ -343,6 +343,7 @@ class Permabot {
 
   async submitPrompt(prompt: string): Promise<void> {
     if (typeof prompt !== "string" || !prompt.trim()) throw new Error("Prompt must not be empty.");
+    if (this.hasPendingActions()) this.cancelPendingActionsForNewPrompt();
     while (this.busy) {
       this.interruptedByNewMessage = true;
       this.requestAbort?.abort();
