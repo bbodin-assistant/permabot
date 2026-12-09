@@ -23,8 +23,8 @@ Permabot is a VS Code coding assistant backed by a user-configured OpenAI-compat
 - Provide a live, continuously updated status line (for example: Ready, Running self-check, Sending request, Waiting for model server, Receiving response, Reading file, Listing directory, Waiting for approval, Running command, Completed, Failed, Cancelled).
 - Render exactly one timestamp per transcript entry. The renderer owns the timestamp; message text must not duplicate it.
 - The More Actions control is rendered as `...`; its menu opens anchored directly below the control, not centered on screen.
-- Switching tabs or hiding/revealing the view must preserve the active session and its transcript.
-- Enter sends; Shift+Enter inserts a newline. Prevent duplicate active submissions and support cancellation.
+- Switching tabs or hiding/revealing the view must preserve the active session and its transcript; the sidebar webview must retain its context while hidden, and the extension host must restore the latest snapshot if VS Code recreates it.
+- Enter sends; Shift+Enter inserts a newline. New submissions are accepted during generation: abort the active model stream, cancel all unapproved file/command proposals from that turn, then continue with the new user message in the same conversation. Already approved/running shell processes are not silently treated as pending proposals. Stream updates must be throttled to avoid rebuilding the full transcript for every token.
 
 ## 3. Sessions and conversation history
 
