@@ -56,7 +56,7 @@ Display timestamps for sent and received messages. Tool activity entries must al
 - Before using a configured model, query `GET /v1/models` and verify the selected model ID.
 - Populate the Settings model selector from the server's live `/v1/models` response.
 - On model selection, call `POST /api/show` where available, then fall back to `GET /v1/models/{id}`.
-- Display concise selected-model facts and the endpoint used in Settings: reasoning support, context-window/token limit when provided, and metadata source. Keep verbose raw model-show payloads out of the chat transcript.
+- Display concise selected-model facts and the endpoint used in Settings: advertised capabilities, supported API parameters, reasoning support, context-window/token limit when provided, and metadata source. Context-window size is read-only model metadata, never a user-configurable setting. Keep verbose raw model-show payloads out of the chat transcript.
 - Determine reasoning support only from explicit metadata: `reasoning`/`thinking` capabilities, a supported `reasoning_effort` parameter, or an explicit boolean capability flag. Never infer support from model names.
 - Enable reasoning-effort selection only when support is explicitly advertised; otherwise disable it and explain why.
 - Inspect the selected model before the first chat request after startup or a model change. Send `reasoning_effort` only when model support is confirmed and the server has not rejected the parameter.
