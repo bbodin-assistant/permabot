@@ -24,7 +24,7 @@ let runtime: Permabot | undefined;
 export function activate(context: vscode.ExtensionContext): void {
   runtime = new Permabot(context);
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider("permabot.chatView", runtime!),
+    vscode.window.registerWebviewViewProvider("permabot.chatView", runtime!, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.commands.registerCommand("permabot.openChat", () => runtime!.openChat()),
     vscode.commands.registerCommand("permabot.openConfiguration", () => runtime!.openConfiguration()),
     vscode.commands.registerCommand("permabot.openSettings", () => runtime!.openSettings()),
@@ -232,7 +232,7 @@ class Permabot {
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.chatView = view;
-    view.webview.options = { enableScripts: true, retainContextWhenHidden: true };
+    view.webview.options = { enableScripts: true };
     view.webview.html = createChatHtml();
     view.webview.onDidReceiveMessage((message) => this.onChatMessage(message));
     this.render();
