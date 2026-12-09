@@ -25,5 +25,5 @@ test("settings reflect the configured Base URL and refresh models from the curre
   assert.match(html, /d\.requestId===detailRequestId/);
   assert.match(html, /id="contextWindow"/);
   assert.match(html, /contextWindow:\(document\.getElementById\("contextWindow"\)/);
-  assert.match(html, /Context window:/);
+  assert.match(html, /Maximum context window:/);
 });
