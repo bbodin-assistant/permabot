@@ -888,7 +888,7 @@ class Permabot {
     finally { if (this.activeRequest === task) this.activeRequest = undefined; }
   }
 
-  private async chatCompletion(signal: AbortSignal): Promise<{ content: string; toolCalls: ToolCall[]; protocolError?: string; rawContent?: string }> {
+  private async chatCompletion(signal: AbortSignal, timeoutRetries = 1): Promise<{ content: string; toolCalls: ToolCall[]; protocolError?: string; rawContent?: string }> {
     if (!this.config) throw new Error("Permabot is not configured. Create .permabot/config.json.");
     const base = this.config.baseUrl.replace(/\/+$/, "");
     const url = base.endsWith("/v1") ? base + "/chat/completions" : base + "/v1/chat/completions";
@@ -898,7 +898,11 @@ class Permabot {
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal.addEventListener("abort", abort, { once: true });
-    const timeout = setTimeout(() => controller.abort(), this.config.requestTimeoutMs ?? 120000);
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort(new DOMException("Model request timed out", "TimeoutError"));
+    }, this.config.requestTimeoutMs ?? 120000);
     this.setStatus("Waiting for response from model server…");
     let response: Response;
     const requestStartedAt = new Date().toISOString();
@@ -923,7 +927,11 @@ class Permabot {
     } catch (error) {
       clearTimeout(timeout);
       signal.removeEventListener("abort", abort);
-      this.recordAudit("Model", "Request connection failed", String(error), controller.signal.aborted ? "cancelled" : "failed");
+      this.recordAudit("Model", "Request connection failed", String(error), timedOut ? "timed out" : controller.signal.aborted ? "cancelled" : "failed");
+      if (timedOut && !signal.aborted && timeoutRetries > 0) {
+        this.recordAudit("Model", "Request retry", "The model server did not respond before the configured timeout; retrying the same request once.", "retrying");
+        return await this.chatCompletion(signal, timeoutRetries - 1);
+      }
       if (controller.signal.aborted) throw new DOMException("Request aborted", "AbortError");
       throw new Error(`Could not connect to the configured model server: ${String(error)}`);
     }
@@ -992,7 +1000,15 @@ class Permabot {
         }
       }
     } catch (error) {
-      this.recordAudit("Model", "Response stream interrupted", String(error), signal.aborted || controller.signal.aborted ? "cancelled" : "failed");
+      this.recordAudit("Model", "Response stream interrupted", String(error), timedOut ? "timed out" : signal.aborted || controller.signal.aborted ? "cancelled" : "failed");
+      if (timedOut && !signal.aborted && timeoutRetries > 0) {
+        if (this.streamingMessage) this.messages = this.messages.filter(message => message !== this.streamingMessage);
+        if (this.streamingThinkingMessage) this.messages = this.messages.filter(message => message !== this.streamingThinkingMessage);
+        this.streamingMessage = undefined;
+        this.streamingThinkingMessage = undefined;
+        this.recordAudit("Model", "Request retry", "The model stream stalled beyond the configured timeout; retrying the same request once.", "retrying");
+        return await this.chatCompletion(signal, timeoutRetries - 1);
+      }
       if (signal.aborted || controller.signal.aborted) throw new DOMException("Request aborted", "AbortError");
       throw error;
     } finally {
@@ -1131,6 +1147,15 @@ class Permabot {
       if (message.type === "renameSession") { const active=this.sessions.find(x=>x.id===this.activeSessionId); if(active){const title=await vscode.window.showInputBox({prompt:"Rename chat session",value:active.title});if(title&&title.trim())active.title=title.trim().slice(0,80);} this.persistSessions(); this.render(); return; }
       if (message.type === "deleteSession") { const confirm=await vscode.window.showWarningMessage("Delete this chat session and its history?",{modal:true},"Delete"); if(confirm!=="Delete")return; if(this.sessions.length>1){this.persistSessions();this.sessions=this.sessions.filter(x=>x.id!==this.activeSessionId);this.loadSession(this.sessions[0]);}else {this.messages=[];this.conversation=[];this.changes=[];this.commands=[];this.runs=[];this.audit=[];const current=this.sessions[0];current.title="New chat";current.createdAt=new Date().toISOString();this.persistSessions();}this.persistSessions();this.render();return; }
       if (message.type === "submit") await this.submitPrompt(String(message.prompt ?? ""));
+      else if (message.type === "cancel") {
+        if (this.busy && this.requestAbort) {
+          this.interruptedByNewMessage = false;
+          this.setStatus("Cancelling model request…");
+          this.requestAbort.abort();
+        }
+        if (this.activeProcess) this.stopCommand();
+        this.render();
+      }
       else if (message.type === "settings") await this.openSettings();
       else if (message.type === "updates") await this.checkForUpdates(true);
       else if (message.type === "accept") await this.acceptChange(String(message.id));
