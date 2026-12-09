@@ -30,6 +30,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("permabot.openSettings", () => runtime!.openSettings()),
     vscode.commands.registerCommand("permabot.createConfiguration", () => runtime!.createConfiguration()),
     vscode.commands.registerCommand("permabot.stopCommand", () => runtime!.stopCommand()),
+    vscode.commands.registerCommand("permabot.cancelRequest", () => runtime!.cancelCurrentOperation()),
     vscode.commands.registerCommand("permabot.checkForUpdates", () => runtime!.checkForUpdates(true))
   );
 
@@ -47,6 +48,7 @@ export function activate(context: vscode.ExtensionContext): void {
   if (context.extensionMode !== vscode.ExtensionMode.Production || process.env.PERMABOT_E2E === "1") {
     context.subscriptions.push(
       vscode.commands.registerCommand("permabot.testing.submitPrompt", (prompt: string) => runtime!.submitPrompt(prompt)),
+      vscode.commands.registerCommand("permabot.testing.cancel", () => runtime!.cancelCurrentOperation()),
       vscode.commands.registerCommand("permabot.testing.getSnapshot", () => runtime!.snapshot()),
       vscode.commands.registerCommand("permabot.testing.newSession", () => runtime!.testingNewSession()),
       vscode.commands.registerCommand("permabot.testing.switchSession", (id: string) => runtime!.testingSwitchSession(id)),
@@ -277,7 +279,7 @@ class Permabot {
       }
     }
     const panel = vscode.window.createWebviewPanel(
-      "permabot.settings", "Permabot Settings", vscode.ViewColumn.Active,
+      "permabot.settings", "Permabot Settings", vscode.ViewColumn.Beside,
       { enableScripts: true, retainContextWhenHidden: true }
     );
     panel.webview.onDidReceiveMessage(async (message) => {
@@ -521,6 +523,16 @@ class Permabot {
       this.cancelRequested = true;
       this.activeProcess.kill();
     }
+  }
+
+  cancelCurrentOperation(): void {
+    if (this.busy && this.requestAbort) {
+      this.interruptedByNewMessage = false;
+      this.setStatus("Cancelling model request…");
+      this.requestAbort.abort();
+    }
+    if (this.activeProcess) this.stopCommand();
+    this.render();
   }
 
   dispose(): void {
@@ -1147,15 +1159,7 @@ class Permabot {
       if (message.type === "renameSession") { const active=this.sessions.find(x=>x.id===this.activeSessionId); if(active){const title=await vscode.window.showInputBox({prompt:"Rename chat session",value:active.title});if(title&&title.trim())active.title=title.trim().slice(0,80);} this.persistSessions(); this.render(); return; }
       if (message.type === "deleteSession") { const confirm=await vscode.window.showWarningMessage("Delete this chat session and its history?",{modal:true},"Delete"); if(confirm!=="Delete")return; if(this.sessions.length>1){this.persistSessions();this.sessions=this.sessions.filter(x=>x.id!==this.activeSessionId);this.loadSession(this.sessions[0]);}else {this.messages=[];this.conversation=[];this.changes=[];this.commands=[];this.runs=[];this.audit=[];const current=this.sessions[0];current.title="New chat";current.createdAt=new Date().toISOString();this.persistSessions();}this.persistSessions();this.render();return; }
       if (message.type === "submit") await this.submitPrompt(String(message.prompt ?? ""));
-      else if (message.type === "cancel") {
-        if (this.busy && this.requestAbort) {
-          this.interruptedByNewMessage = false;
-          this.setStatus("Cancelling model request…");
-          this.requestAbort.abort();
-        }
-        if (this.activeProcess) this.stopCommand();
-        this.render();
-      }
+      else if (message.type === "cancel") this.cancelCurrentOperation();
       else if (message.type === "settings") await this.openSettings();
       else if (message.type === "updates") await this.checkForUpdates(true);
       else if (message.type === "accept") await this.acceptChange(String(message.id));
