@@ -228,6 +228,37 @@ suite("Permabot E2E: write and run Fibonacci", function () {
     assert.equal(snapshot.terminal.runs.some(run => run.command === "echo should-not-run"), false);
   });
 
+  test("retries a stalled model request once after the configured timeout", async function () {
+    await vscode.commands.executeCommand("permabot.testing.newSession");
+    const configPath = path.join(workspaceRoot, ".permabot", "config.json");
+    const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+    config.requestTimeoutMs = 1000;
+    fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+    await vscode.commands.executeCommand("permabot.openChat");
+    const pending = vscode.commands.executeCommand("permabot.testing.submitPrompt", "Verify automatic retry after timeout.");
+    const snapshot = await waitForSnapshot(state => state.messages?.some(message => message.kind === "final" && /succeeded after one timeout retry/.test(message.text)), 15000);
+    await pending;
+    assert.equal(mock.requestCount, 16, "The timed-out request should be followed by exactly one retry.");
+    assert.ok(mock.abortedRequests >= 2, "The timed-out HTTP stream should be aborted before retrying.");
+    assert.ok(snapshot.audit.some(event => event.action === "Request retry" && /configured timeout/.test(event.details)));
+    config.requestTimeoutMs = 30000;
+    fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+    await vscode.commands.executeCommand("permabot.openChat");
+  });
+
+  test("Cancel aborts a request and settings remain available while generation is active", async function () {
+    await vscode.commands.executeCommand("permabot.testing.newSession");
+    const pending = vscode.commands.executeCommand("permabot.testing.submitPrompt", "Start a request that I will cancel.");
+    await waitForCondition(() => mock.requestCount >= 17, "The cancellable request was not received.");
+    await vscode.commands.executeCommand("permabot.openSettings");
+    await vscode.commands.executeCommand("permabot.testing.cancel");
+    await pending;
+    const snapshot = await vscode.commands.executeCommand("permabot.testing.getSnapshot");
+    assert.equal(snapshot.statusText, "Generation cancelled.");
+    assert.ok(mock.abortedRequests >= 3, "The user cancellation must abort the active HTTP stream.");
+    assert.ok(snapshot.audit.some(event => event.action === "Response stream interrupted" && event.status === "cancelled"));
+  });
+
 });
 
 async function waitForSnapshot(predicate, timeoutMs = 30000) {
