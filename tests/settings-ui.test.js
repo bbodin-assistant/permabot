@@ -10,6 +10,7 @@ test("settings reflect the configured Base URL and refresh models from the curre
     apiKeyEnv: "PERMABOT_API_KEY",
     temperature: 0.2,
     maxTokens: 16384,
+    contextWindow: "max",
     requestTimeoutMs: 120000,
     reasoningEffort: "high"
   });
@@ -22,5 +23,7 @@ test("settings reflect the configured Base URL and refresh models from the curre
   assert.match(html, /type:"refreshModels",requestId,config:value\(\)/);
   assert.match(html, /d\.requestId===modelRequestId/);
   assert.match(html, /d\.requestId===detailRequestId/);
+  assert.match(html, /id="contextWindow"/);
+  assert.match(html, /contextWindow:\(document\.getElementById\("contextWindow"\)/);
   assert.match(html, /Context window:/);
 });
