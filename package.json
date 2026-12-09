@@ -112,11 +112,6 @@
           ],
           "default": "high",
           "description": "Default reasoning effort sent to compatible model servers."
-        },
-        "permabot.contextWindow": {
-          "type": "string",
-          "default": "max",
-          "description": "Context budget: max uses the selected model reported maximum; enter a positive token count to use a fixed budget."
         }
       }
     }
