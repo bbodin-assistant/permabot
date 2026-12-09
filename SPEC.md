@@ -204,7 +204,6 @@ Example:
 | `model` | Yes | Server model ID |
 | `temperature` | No | Sampling temperature |
 | `maxTokens` | No | Maximum response-generation tokens (`max_tokens`) |
-| `contextWindow` | No | Context budget: `max` (default, model-reported maximum) or a fixed positive token count not exceeding the model maximum |
 | `requestTimeoutMs` | No | Request timeout |
 | `reasoningEffort` | No | `low`, `medium`, or `high`; default `high` |
 
@@ -403,13 +402,11 @@ These capabilities must be delivered with tests for permission bypass attempts, 
 
 
 
-## 19. Model-aware context window configuration
+## 19. Model context metadata
 
-- The effective default is `contextWindow: "max"`; users do not need to enter a token count.
-- At the beginning of each session, inspect the selected model using the configured API (`POST /api/show`, falling back to `GET /v1/models/{id}`) and extract its advertised context-window limit.
-- In automatic mode, resolve the session context budget to the model-reported maximum.
-- Allow a fixed positive integer context budget. Reject configuration save and session startup if that value exceeds the model-reported maximum; include both values in the error.
-- If the server does not report a usable maximum, do not guess. Automatic and fixed modes fail clearly because the upper bound cannot be verified.
-- Keep the context budget separate from `maxTokens` / API `max_tokens`, which controls generated response tokens.
-- Do not estimate prompt tokens from bytes or characters. The model server owns tokenization, chat-template overhead, and prompt-overflow handling; use its reported model context maximum as the authoritative limit. Keep `maxTokens` as the independent response-token limit.
-- Tests cover automatic resolution, fixed values, invalid values, unknown model limits, and fixed values greater than the model maximum.
+- Inspect the selected model using the configured API (POST /api/show, falling back to GET /v1/models/{id}) when the model is selected and before the first chat request.
+- Display the model-reported context-window maximum as read-only metadata when available.
+- Display advertised capabilities and supported API parameters alongside reasoning support.
+- Do not expose a configurable context-window budget. Keep maxTokens as the independent response-token limit.
+- Do not estimate prompt tokens from bytes or characters. The model server owns tokenization, chat-template overhead, and prompt-overflow handling.
+- Tests verify that context-window size is absent from configuration defaults and settings controls, while model metadata remains visible.
