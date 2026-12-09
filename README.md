@@ -28,7 +28,7 @@ Use the **…** action in the Permabot view title to open the actions menu, then
 }
 ```
 
-Set the API key in the environment variable named by `apiKeyEnv`; the key is not stored in the configuration file. Reasoning effort defaults to `high`, but is selectable and sent only for models that explicitly advertise reasoning support. Permabot inspects model metadata before its first request and does not infer support from model names. If rejected, Permabot retries using the server default and reports that it could not enforce the requested level.
+Set the API key in the environment variable named by `apiKeyEnv`; the key is not stored in the configuration file. `requestTimeoutMs` is the maximum duration for a complete streamed model request. If the server stalls past this limit, Permabot aborts the request and retries it once; a second timeout is reported. Use **Cancel** in chat or **Permabot: Cancel Current Request** from the Command Palette to stop the active request. Settings can be opened beside the chat while a request is running. Reasoning effort defaults to `high`, but is selectable and sent only for models that explicitly advertise reasoning support. Permabot inspects model metadata before its first request and does not infer support from model names. If rejected, Permabot retries using the server default and reports that it could not enforce the requested level.
 
 ## End-to-end test
 
