@@ -523,6 +523,8 @@ class Permabot {
 
   private async runSelfCheck(): Promise<void> {
     if (this.selfCheckComplete) return;
+    this.contextWindowTokens = undefined;
+    this.contextWindowError = undefined;
     this.selfCheckComplete = true;
     this.setStatus("Running startup self-check…");
     this.recordAudit("Self-check","Started","Local environment and server capability checks");
@@ -554,7 +556,7 @@ class Permabot {
     report.push("- Available: " + availableCommands.length + "/" + checks.length + (availableCommands.length ? " (" + availableCommands.join(", ") + ")" : ""));
     const config = this.config;
     if (config) {
-      try { const inspection = await this.inspectModel(config, config.model); this.modelSupportsReasoning = inspection.supportsReasoning; report.push("- Model: " + config.model + " · reasoning: " + (this.modelSupportsReasoning ? "supported" : "not advertised")); const contextTokens = this.findModelTokenLimit(inspection.details); this.contextWindowError = undefined; try { this.contextWindowTokens = resolveContextWindow(config.contextWindow, contextTokens); report.push("- Context window: " + this.contextWindowTokens.toLocaleString() + " tokens selected (" + (config.contextWindow === undefined || config.contextWindow === "max" ? "model maximum" : "fixed") + "; model maximum " + (contextTokens?.toLocaleString() ?? "unknown") + ")"); } catch (contextError) { this.contextWindowTokens = undefined; this.contextWindowError = contextError instanceof Error ? contextError.message : String(contextError); report.push("- Context window configuration error: " + this.contextWindowError); } report.push("- Metadata source: " + inspection.source); this.recordAudit("Model server", "Model show response", JSON.stringify({model:config.model,source:inspection.source,supportsReasoning:inspection.supportsReasoning,details:inspection.details}), "completed"); } catch (error) { this.modelSupportsReasoning = false; report.push("- Model details unavailable: " + String(error)); this.recordAudit("Model server","Model show failed",String(error),"failed"); }
+      try { const inspection = await this.inspectModel(config, config.model); this.modelSupportsReasoning = inspection.supportsReasoning; report.push("- Model: " + config.model + " · reasoning: " + (this.modelSupportsReasoning ? "supported" : "not advertised")); const contextTokens = this.findModelTokenLimit(inspection.details); this.contextWindowError = undefined; try { this.contextWindowTokens = resolveContextWindow(config.contextWindow, contextTokens); report.push("- Context window: " + this.contextWindowTokens.toLocaleString() + " tokens selected (" + (config.contextWindow === undefined || config.contextWindow === "max" ? "model maximum" : "fixed") + "; model maximum " + (contextTokens?.toLocaleString() ?? "unknown") + ")"); } catch (contextError) { this.contextWindowTokens = undefined; this.contextWindowError = contextError instanceof Error ? contextError.message : String(contextError); report.push("- Context window configuration error: " + this.contextWindowError); } report.push("- Metadata source: " + inspection.source); this.recordAudit("Model server", "Model show response", JSON.stringify({model:config.model,source:inspection.source,supportsReasoning:inspection.supportsReasoning,details:inspection.details}), "completed"); } catch (error) { this.modelSupportsReasoning = false; this.contextWindowTokens = undefined; this.contextWindowError = "Could not inspect the selected model context limit: " + String(error); report.push("- Model details unavailable: " + String(error)); this.recordAudit("Model server","Model show failed",String(error),"failed"); }
       const base = config.baseUrl.replace(/\/+$/, "");
       const apiBase = base.endsWith("/v1") ? base : base + "/v1";
       const modelsUrl = apiBase + "/models";
@@ -620,7 +622,7 @@ class Permabot {
       model: settings.get<string>("model", "your-model-id"),
       temperature: settings.get<number>("temperature", 0.2),
       maxTokens: settings.get<number>("maxTokens", 8192),
-      contextWindow: settings.get<"max" | number>("contextWindow", "max"),
+      contextWindow: settings.get<string>("contextWindow", "max").trim().toLowerCase() === "max" ? "max" : Number(settings.get<string>("contextWindow", "max")),
       requestTimeoutMs: settings.get<number>("requestTimeoutMs", 120000),
       reasoningEffort: settings.get<"low" | "medium" | "high">("reasoningEffort", "high")
     });
@@ -776,7 +778,8 @@ class Permabot {
   private async chatCompletion(signal: AbortSignal): Promise<{ content: string; toolCalls: ToolCall[]; protocolError?: string; rawContent?: string }> {
     if (!this.config) throw new Error("Permabot is not configured. Create .permabot/config.json.");
     if (this.contextWindowError) throw new Error(this.contextWindowError);
-    if (!this.contextWindowTokens) throw new Error("The model context window has not been resolved. Run the startup model inspection again.");
+    const contextWindowTokens = this.contextWindowTokens;
+    if (contextWindowTokens === undefined) throw new Error("The model context window has not been resolved. Run the startup model inspection again.");
     const base = this.config.baseUrl.replace(/\/+$/, "");
     const url = base.endsWith("/v1") ? base + "/chat/completions" : base + "/v1/chat/completions";
     const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "text/event-stream" };
@@ -791,8 +794,8 @@ class Permabot {
     const requestStartedAt = new Date().toISOString();
     const requestMessages = [{ role: "system", content: buildSystemPrompt(this.textToolMode) }, ...this.conversation];
     const estimatedPromptTokens = Math.ceil(Buffer.byteLength(JSON.stringify({ messages: requestMessages, tools: this.textToolMode ? undefined : getToolDefinitions() }), "utf8") / 4);
-    const remainingContextTokens = this.contextWindowTokens - estimatedPromptTokens;
-    if (remainingContextTokens < 1) throw new Error("The current conversation is estimated to use " + estimatedPromptTokens.toLocaleString() + " tokens, exceeding the selected context budget of " + this.contextWindowTokens.toLocaleString() + " tokens. Reduce the conversation or increase the context window.");
+    const remainingContextTokens = contextWindowTokens - estimatedPromptTokens;
+    if (remainingContextTokens < 1) throw new Error("The current conversation is estimated to use " + estimatedPromptTokens.toLocaleString() + " tokens, exceeding the selected context budget of " + contextWindowTokens.toLocaleString() + " tokens. Reduce the conversation or increase the context window.");
     const responseTokenLimit = Math.min(this.config.maxTokens ?? 8192, remainingContextTokens);
     const requestPayload = {
       model: this.config.model, messages: requestMessages,
