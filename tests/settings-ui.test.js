@@ -4,7 +4,9 @@ const { createSettingsHtml } = require("../out/webview/html");
 
 function createPage(config) {
   const html = createSettingsHtml(config);
-  const script = html.match(/<script nonce="[^"]+">([\\s\\S]*?)<\\/script>/)?.[1];
+  const scriptStart = html.indexOf(">", html.indexOf("<script")) + 1;
+  const scriptEnd = html.indexOf("</script>", scriptStart);
+  const script = html.slice(scriptStart, scriptEnd);
   assert.ok(script, "settings script exists");
   assert.doesNotThrow(() => new Function(script), "generated settings script must parse");
 
