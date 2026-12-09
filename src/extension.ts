@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
-import { spawn, spawnSync, ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
 import * as os from "node:os";
 import { compareVersions } from "./version";
 import { createDefaultConfig, type Config } from "./config/config";
@@ -633,14 +633,29 @@ class Permabot {
       { name: "python", command: "python", args: ["--version"] },
       { name: "python3", command: "python3", args: ["--version"] }
     ];
-    const availableCommands: string[] = [];
-    for (const check of checks) {
+    const commandResults = await Promise.all(checks.map(async check => {
       this.recordAudit("Self-check","Subprocess started",check.command+" "+check.args.join(" ")+" (cwd: "+cwd+")","running");
-      const result = spawnSync(check.command, check.args, { cwd, encoding: "utf8", timeout: 3000, windowsHide: true });
-      this.recordAudit("Self-check","Subprocess finished",check.command+" "+check.args.join(" ")+" — "+String(result.stdout||result.stderr||result.error||"").trim().slice(0,4000),!result.error&&result.status===0?"completed":"failed");
-      const output = String(result.stdout || result.stderr || "").trim().split(/\r?\n/)[0].slice(0, 100);
-      if (!result.error && result.status === 0) availableCommands.push(check.name + (output ? " " + output : ""));
-    }
+      const result = await new Promise<{ success: boolean; output: string }>(resolve => {
+        let output = "";
+        let settled = false;
+        const child = spawn(check.command, check.args, { cwd, windowsHide: true });
+        const finish = (success: boolean) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve({ success, output: output.trim().slice(0, 4000) });
+        };
+        const timer = setTimeout(() => { child.kill(); finish(false); }, 3000);
+        child.stdout.on("data", chunk => { output += String(chunk); });
+        child.stderr.on("data", chunk => { output += String(chunk); });
+        child.on("error", error => { output += error.message; finish(false); });
+        child.on("close", code => finish(code === 0));
+      });
+      this.recordAudit("Self-check","Subprocess finished",check.command+" "+check.args.join(" ")+" — "+result.output,result.success?"completed":"failed");
+      const firstLine = result.output.split(/\r?\n/)[0].slice(0, 100);
+      return result.success ? check.name + (firstLine ? " " + firstLine : "") : undefined;
+    }));
+    const availableCommands = commandResults.filter((item): item is string => !!item);
     report.push("- Available local commands: " + (availableCommands.length ? availableCommands.join(", ") : "none detected"));
     const config = this.config;
     if (config) {
