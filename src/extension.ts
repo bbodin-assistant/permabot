@@ -527,30 +527,47 @@ class Permabot {
     await panel.webview.postMessage({type:"modelDetailsLoading",model,requestId});
     try {
       const result = await this.inspectModel(config,model);
-      const contextTokens = this.findModelTokenLimit(result.details);
-      this.recordAudit("Model server","Settings model-show response",JSON.stringify({model,source:result.source,supportsReasoning:result.supportsReasoning,capabilities:result.capabilities,supportedParameters:result.supportedParameters,contextTokens}));
-      await panel.webview.postMessage({type:"modelDetails",model,source:result.source,supportsReasoning:result.supportsReasoning,capabilities:result.capabilities,supportedParameters:result.supportedParameters,contextTokens,requestId});
+      const modelMetadata = this.findModelMetadata(result.details);
+      const contextTokens = modelMetadata.contextTokens;
+      this.recordAudit("Model server","Settings model-show response",JSON.stringify({model,source:result.source,supportsReasoning:result.supportsReasoning,capabilities:result.capabilities,supportedParameters:result.supportedParameters,modelMetadata}));
+      await panel.webview.postMessage({type:"modelDetails",model,source:result.source,supportsReasoning:result.supportsReasoning,capabilities:result.capabilities,supportedParameters:result.supportedParameters,contextTokens,modelMetadata,requestId});
     } catch(error) {
       this.recordAudit("Model server","Settings model-show failed",String(error),"failed");
       await panel.webview.postMessage({type:"modelDetailsError",model,message:String(error),requestId});
     }
   }
 
-  private findModelTokenLimit(details: any): number | undefined {
-    // Context metadata may be nested under the selected model's name.
-    const keys = new Set(["context_length", "context_window", "max_context_length", "max_model_len", "max_position_embeddings", "max_sequence_length", "max_seq_length", "max_seq_len", "n_positions", "num_ctx", "n_ctx", "context_size"]);
-    const visit = (value: any): number | undefined => {
-      if (!value || typeof value !== "object") return undefined;
-      for (const [key, item] of Object.entries(value)) {
-        if (keys.has(key.toLowerCase())) {
-          const parsed = typeof item === "number" ? item : (typeof item === "string" && /^\\d+$/.test(item.trim()) ? Number(item) : NaN);
-          if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
+  private findModelMetadata(details: any): any {
+    const findKey = (wanted: string): any => {
+      let found: any;
+      const visit = (value: any): void => {
+        if (!value || typeof value !== "object" || found !== undefined) return;
+        for (const [key, item] of Object.entries(value)) {
+          if (key.toLowerCase() === wanted.toLowerCase()) { found = item; return; }
         }
-      }
-      for (const item of Object.values(value)) { const found = visit(item); if (found) return found; }
-      return undefined;
+        for (const item of Object.values(value)) visit(item);
+      };
+      visit(details);
+      return found;
     };
-    return visit(details);
+    const architecture = findKey("general.architecture") ?? details?.general?.architecture;
+    const architectureInfo = typeof architecture === "string" ? findKey(architecture) : undefined;
+    const contextValue = typeof architecture === "string" ? findKey(architecture + ".context_length") ?? architectureInfo?.context_length : undefined;
+    const numeric = (value: any): number | undefined => {
+      const parsed = typeof value === "number" ? value : (typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : NaN);
+      return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+    };
+    const first = (...values: any[]): any => values.find(value => value !== undefined && value !== null && value !== "");
+    return {
+      architecture: typeof architecture === "string" ? architecture : undefined,
+      contextTokens: numeric(contextValue),
+      family: first(details?.details?.family, findKey("general.family"), findKey("family")),
+      parameterSize: first(details?.details?.parameter_size, findKey("general.parameter_size"), findKey("parameter_size")),
+      quantization: first(details?.details?.quantization_level, findKey("general.quantization_version"), findKey("quantization_level")),
+      format: first(details?.details?.format, findKey("general.file_type"), findKey("format")),
+      embeddingLength: numeric(typeof architecture === "string" ? findKey(architecture + ".embedding_length") : undefined),
+      blockCount: numeric(typeof architecture === "string" ? findKey(architecture + ".block_count") : undefined)
+    };
   }
 
   private async runSelfCheck(): Promise<void> {
@@ -563,7 +580,6 @@ class Permabot {
       "Permabot self-check",
       "OS: " + os.type() + " " + os.release() + " (" + process.platform + "/" + process.arch + ")",
       "Workspace: " + (this.root ?? "not open"),
-      "Node.js: " + process.version,
       "Local commands:"
     ];
     const cwd = this.root ?? process.cwd();
@@ -571,8 +587,6 @@ class Permabot {
       { name: "ls", command: "ls", args: ["-la"] },
       { name: "rg", command: "rg", args: ["--version"] },
       { name: "git", command: "git", args: ["--version"] },
-      { name: "node", command: "node", args: ["--version"] },
-      { name: "npm", command: "npm", args: ["--version"] },
       { name: "python", command: "python", args: ["--version"] },
       { name: "python3", command: "python3", args: ["--version"] }
     ];
@@ -584,10 +598,10 @@ class Permabot {
       const output = String(result.stdout || result.stderr || "").trim().split(/\r?\n/)[0].slice(0, 100);
       if (!result.error && result.status === 0) availableCommands.push(check.name + (output ? " " + output : ""));
     }
-    report.push("- Available: " + availableCommands.length + "/" + checks.length + (availableCommands.length ? " (" + availableCommands.join(", ") + ")" : ""));
+    report.push("- Available local commands: " + (availableCommands.length ? availableCommands.join(", ") : "none detected"));
     const config = this.config;
     if (config) {
-      try { const inspection = await this.inspectModel(config, config.model); this.modelSupportsReasoning = inspection.supportsReasoning; report.push("- Model: " + config.model + " · reasoning: " + (this.modelSupportsReasoning ? "supported" : "not advertised")); report.push("- Advertised capabilities: " + (inspection.capabilities.length ? inspection.capabilities.join(", ") : "none reported")); report.push("- Supported API parameters: " + (inspection.supportedParameters.length ? inspection.supportedParameters.join(", ") : "none reported")); const contextTokens = this.findModelTokenLimit(inspection.details); this.contextWindowTokens = contextTokens; report.push("- Model context window: " + (contextTokens ? contextTokens.toLocaleString() + " tokens (reported maximum)" : "not reported by server")); report.push("- Metadata source: " + inspection.source); this.recordAudit("Model server", "Model show response", JSON.stringify({model:config.model,source:inspection.source,supportsReasoning:inspection.supportsReasoning,capabilities:inspection.capabilities,supportedParameters:inspection.supportedParameters,details:inspection.details}), "completed"); } catch (error) { this.modelSupportsReasoning = false; this.contextWindowTokens = undefined; report.push("- Model details unavailable: " + String(error)); this.recordAudit("Model server","Model show failed",String(error),"failed"); }
+      try { const inspection = await this.inspectModel(config, config.model); this.modelSupportsReasoning = inspection.supportsReasoning; report.push("- Model: " + config.model + " · reasoning: " + (this.modelSupportsReasoning ? "supported" : "not advertised")); report.push("- Advertised capabilities: " + (inspection.capabilities.length ? inspection.capabilities.join(", ") : "none reported")); report.push("- Supported API parameters: " + (inspection.supportedParameters.length ? inspection.supportedParameters.join(", ") : "none reported")); const modelMetadata = this.findModelMetadata(inspection.details); const contextTokens = modelMetadata.contextTokens; this.contextWindowTokens = contextTokens; report.push("- Model architecture: " + (modelMetadata.architecture ?? "not reported")); report.push("- Model context window: " + (contextTokens ? contextTokens.toLocaleString() + " tokens" : "not reported")); if (modelMetadata.parameterSize) report.push("- Parameter size: " + modelMetadata.parameterSize); if (modelMetadata.quantization) report.push("- Quantization: " + modelMetadata.quantization); report.push("- Metadata source: " + inspection.source); this.recordAudit("Model server", "Model show response", JSON.stringify({model:config.model,source:inspection.source,supportsReasoning:inspection.supportsReasoning,capabilities:inspection.capabilities,supportedParameters:inspection.supportedParameters,details:inspection.details}), "completed"); } catch (error) { this.modelSupportsReasoning = false; this.contextWindowTokens = undefined; report.push("- Model details unavailable: " + String(error)); this.recordAudit("Model server","Model show failed",String(error),"failed"); }
       const base = config.baseUrl.replace(/\/+$/, "");
       const apiBase = base.endsWith("/v1") ? base : base + "/v1";
       const modelsUrl = apiBase + "/models";
